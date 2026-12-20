@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "LindermanBR",
-    "version": "0.4.1",
+    "version": "0.4.2",
     "homePage": "https://github.com/LindermanBR/st-requiem-orchestrator",
     "auto_update": true,
     "generate_interceptor": "requiemOrchestratorInterceptor"
