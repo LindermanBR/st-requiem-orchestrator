@@ -67,9 +67,9 @@ assert.ok(!document.getElementById('rqo_panel').classList.contains('rqo-hidden')
 for (let i = 0; i < 7; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();
 const click = (text, n = 0) => [...document.querySelectorAll('#rqo_body button')].filter((b) => b.textContent === text)[n].click();
-click('Escolher', 1); click('Negar', 0);
+click('Choose', 1); click('Deny', 0);
 const ta = document.querySelector('#rqo_body textarea[aria-label]'); ta.value = 'never in front of friends'; ta.dispatchEvent(new dom.window.Event('input'));
-assert.ok(document.getElementById('rqo_plan').textContent.startsWith('seguir B. Negado: A'));
+assert.ok(document.getElementById('rqo_plan').textContent.startsWith('follow B. Denied: A'));
 assert.deepEqual(meta.requiem_orch_choices.sel, ['B']);
 
 // turn 2: decisions reach the orchestrator, denied path reaches the storyteller, choices are consumed
@@ -105,7 +105,7 @@ assert.equal(aborted, true); assert.ok(toasts.some((t) => t[0] === 'error')); as
 // the failure stays readable in the Log tab: events, error and what was sent
 assert.equal(document.querySelector('.rqo-tab.rqo-on').textContent, 'Log');
 const logText = document.getElementById('rqo_body').textContent;
-for (const k of ['Falhou: HTTP 500', 'Request enviado', 'Streaming falhou', '[#7] PLAYER (Alec)', '<orchestrator>']) assert.ok(logText.includes(k), 'log has ' + k);
+for (const k of ['Failed: HTTP 500', 'Request sent', 'Streaming failed', '[#7] PLAYER (Alec)', '<orchestrator>']) assert.ok(logText.includes(k), 'log has ' + k);
 // empty answer (all tokens spent on reasoning) -> clear message, attempt kept, retry asks for shorter reasoning
 failStream = false;
 nextAnswer = (n) => (n === 7 ? '' : answer({}));
@@ -113,18 +113,18 @@ await run('normal');
 assert.equal(aborted, false); assert.equal(calls.length, 8);
 assert.ok(calls[7].messages[1].content.includes('spent the whole token budget on reasoning'));
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Log').click();
-assert.ok(document.getElementById('rqo_body').textContent.includes('Tentativa 1 descartada: o modelo gastou o limite de tokens pensando'));
+assert.ok(document.getElementById('rqo_body').textContent.includes('Attempt 1 discarded: the model spent the token limit thinking'));
 chat.length = 8;
 
 // delete back to message #2: state is the one from #2, nothing later survives
 chat.length = 3;
 handlers.md.forEach((f) => f());
-[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Tentativas').click();
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Tried').click();
 assert.ok(!document.getElementById('rqo_body').textContent.includes('ask to dance'));
 
 // edit: delete a fact by hand
-[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Fatos').click();
-click('Apagar', 0); await new Promise((r) => setTimeout(r, 10));
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Facts').click();
+click('Delete', 0); await new Promise((r) => setTimeout(r, 10));
 assert.equal(chat[2].extra.requiem_orch.state.facts.length, 0);
 
 // ---- OOC rejection chain: the rejected reply is void, the scene and the clock go back to what was accepted

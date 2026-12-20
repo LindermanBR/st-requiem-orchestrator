@@ -326,11 +326,11 @@ export function parseModelJson(text) {
     let t = String(text ?? '').trim();
     t = t.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
     const a = t.indexOf('{');
-    if (a < 0) throw new Error('O orquestrador não devolveu JSON.');
+    if (a < 0) throw new Error('The orchestrator returned no JSON.');
     const b = t.lastIndexOf('}');
     if (b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* fall through to the tolerant reader */ } }
     const { value } = repairJson(t.slice(a));
-    if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) throw new Error('JSON inválido do orquestrador, não deu pra consertar.');
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) throw new Error('Invalid JSON from the orchestrator, could not be repaired.');
     value.__repaired = true;
     return value;
 }
@@ -454,10 +454,10 @@ export function buildBriefing(state, out) {
 }
 
 export function validateOutput(out, mode) {
-    if (!out || typeof out !== 'object') throw new Error('Resposta vazia do orquestrador.');
-    if (mode === 'replan') { if (!out.plot || !Array.isArray(out.plot.next_paths)) throw new Error('O orquestrador não devolveu os paths.'); return; }
-    if (out.mode === 'ooc_reply') { if (!str(out.ooc_reply)) throw new Error('OOC sem texto de resposta.'); return; }
-    if (!str(out.briefing, 99999)) throw new Error('O orquestrador não devolveu o briefing.');
+    if (!out || typeof out !== 'object') throw new Error('Empty answer from the orchestrator.');
+    if (mode === 'replan') { if (!out.plot || !Array.isArray(out.plot.next_paths)) throw new Error('The orchestrator returned no paths.'); return; }
+    if (out.mode === 'ooc_reply') { if (!str(out.ooc_reply)) throw new Error('OOC with no reply text.'); return; }
+    if (!str(out.briefing, 99999)) throw new Error('The orchestrator returned no briefing.');
 }
 
 export const DEFAULT_SYSTEM = `You are the Orchestrator of a fictional roleplay. You do not write prose. You read the card, the saved state and the transcript, decide what the NPCs do in the next reply, keep the state, and write a briefing for a separate storyteller model.

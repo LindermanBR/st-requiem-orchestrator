@@ -1,36 +1,36 @@
-# Requiem Orchestrator (beta)
+# Requiem Orchestrator
 
-Extensão do SillyTavern que divide o turno em duas IAs:
+SillyTavern extension that splits each turn between two AIs:
 
-- **Orquestrador** (um modelo com reasoning, escolhido por Connection Profile): lê a cena, guarda fatos, goals, tentativas, diretivas e datas, decide o que os NPCs fazem e escreve um briefing.
-- **Storyteller** (o modelo e o preset normais do chat): só escreve a prosa a partir do briefing.
+- **Orchestrator** (a reasoning model, picked by Connection Profile): reads the scene, keeps facts, goals, tried approaches, directives and dates, decides what the NPCs do and writes a briefing.
+- **Storyteller** (the normal chat model and preset): only writes the prose from the briefing.
 
-O Plot Momentum sai do texto do chat e passa a morar no painel da extensão.
+Plot Momentum leaves the chat text and lives in the extension panel.
 
-## Instalação
+## Install
 
-1. No SillyTavern: **Extensões > Install extension** e cole a URL deste repositório.
-2. Importe os dois presets de Chat Completion: `Requiem Orchestrator.json` e `Requiem Storyteller.json`. Eles não ficam neste repositório.
-3. Crie (ou use) um **Connection Profile** para o modelo do orquestrador, por exemplo DeepSeek V4 Pro, com reasoning ligado.
-4. Em **Extensões > Requiem Orchestrator**: escolha o profile e confira se o preset é `Requiem Orchestrator`.
-5. No chat, selecione o preset **Requiem Storyteller** com o seu modelo de prosa (por exemplo GLM), de preferência com reasoning desligado ou baixo.
+1. In SillyTavern: **Extensions > Install extension** and paste this repository's URL.
+2. Import the two Chat Completion presets: `Requiem Orchestrator.json` and `Requiem Storyteller.json`. They are not kept in this repository.
+3. Create a Connection Profile for the orchestrator model.
+4. In **Extensions > Requiem Orchestrator**: pick the profile and check that the preset is `Requiem Orchestrator`.
+5. In the chat, select the **Requiem Storyteller** preset with your prose model (GLM, for example), preferably with reasoning off or low.
 
-## Uso
+## Use
 
-- **Ícone de bússola ao lado do enviar**: abre o painel do chat (Estado, Fatos, Plot, Tentativas, Diretivas, Briefing).
-- **Aba Plot**: os paths são o plano para o próximo beat. Dá para escolher (mais de um), negar (com motivo) e escrever um path custom. Salva sozinho e vale quando você manda a próxima mensagem.
-- **Varinha**: invalidar a última resposta (com motivo), refazer o briefing, pular o orquestrador neste turno.
-- O orquestrador só roda quando você manda uma mensagem. No swipe o briefing é reaproveitado.
-- O estado fica salvo dentro de cada mensagem. Apagar mensagens volta o estado para o daquele ponto, sem lixo.
+- **Compass icon next to send**: opens the chat panel (State, Facts, Plot, Tried, Directives, Briefing, Log).
+- **Plot tab**: the paths are the plan for the next beat. You can choose (more than one), deny (with a reason) and write a custom path. It saves automatically and applies when you send your next message.
+- **Wand menu**: invalidate the last reply (with a reason), redo the briefing, skip the orchestrator this turn.
+- The orchestrator only runs when you send a message. On swipe the briefing is reused.
+- A reply rejected with an `((OOC))` note is voided together with the note: the storyteller no longer sees them and the scene goes back to the last accepted reply.
+- Vetoes are either "this scene only" (dropped when the story leaves that situation) or "always".
 
-## Limites da beta
+## Limits
 
-- Não funciona em group chat (a extensão se desliga sozinha neles).
-- O orquestrador lê o card, a persona, o lorebook ativado pelas últimas mensagens, o estado e as últimas mensagens.
-- O preset Storyteller não tem os model patches (eles falavam do reasoning form e do Plot block).
-- Para ligar ou desligar módulos do orquestrador (pacing, bias, NPC), selecione o preset `Requiem Orchestrator`, mude os toggles, salve e volte para o Storyteller.
+- Does not work in group chats (the extension turns itself off there).
+- The orchestrator reads the card, the persona, the lorebook entries activated by the latest messages, the state and the latest messages.
+- The Storyteller preset has no model patches (they were about the reasoning form and the Plot block).
+- To turn orchestrator modules on or off (pacing, bias, NPC), select the `Requiem Orchestrator` preset, change the toggles, save and go back to the Storyteller.
 
-## Desenvolvimento
+## Development
 
-`core.js` não depende do SillyTavern. Testes: `cd test && npm i && node core.test.mjs && node ext.test.mjs`.
-Os testes leem o preset do orquestrador do caminho em `REQUIEM_ORCH_PRESET`, ou de `../../../requiem/Requiem Orchestrator.json`.
+`core.js` does not depend on SillyTavern. Tests: `cd test && npm i && node core.test.mjs && node ext.test.mjs`.

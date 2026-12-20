@@ -15,16 +15,16 @@ const DEFAULTS = { autoOpen: true, stream: true, enabled: true, profileId: '', p
 
 const ctx = () => globalThis.SillyTavern.getContext();
 let pendingSnap = null;      // snapshot to attach to the reply being generated
-let pendingReject = null;    // { reason, text } set by "Invalidar a última resposta"
-let forceRerun = false;      // set by "Refazer o briefing"
-let skipOnce = false;        // set by "Pular o orquestrador neste turno"
+let pendingReject = null;    // { reason, text } set by "Invalidate the last reply"
+let forceRerun = false;      // set by "Redo the briefing"
+let skipOnce = false;        // set by "Skip the orchestrator this turn"
 let running = null;          // AbortController of the orchestrator call in flight
 let userAborted = false;     // the player stopped the orchestrator call
 let live = null;             // { start, phase, reasoning, text, info } while a call is in flight
 let liveTimer = null;
 let livePaint = null;        // pending throttled repaint of the live view
 let activeTab = 'estado';
-let lastStatus = { kind: 'idle', text: 'Sem briefing ainda' };
+let lastStatus = { kind: 'idle', text: 'No briefing yet' };
 
 function settings() {
     const all = ctx().extensionSettings;
@@ -47,7 +47,7 @@ function systemText() {
     let preset = null;
     try { preset = c.getPresetManager('openai')?.getCompletionPresetByName(settings().presetName); } catch { /* preset manager not ready */ }
     const text = presetSystemText(preset);
-    if (!text) notify('warning', `Preset "${settings().presetName}" não encontrado ou vazio. Usando as instruções mínimas embutidas.`);
+    if (!text) notify('warning', `Preset "${settings().presetName}" not found or empty. Using the built-in minimal instructions.`);
     return c.substituteParams(text || DEFAULT_SYSTEM);
 }
 
@@ -66,7 +66,7 @@ async function lorebookText(chat, upto, contextSize) {
         const lines = [];
         for (let i = upto; i >= 0; i--) { const m = chat[i]; if (m && !m.is_system) lines.push(`${m.name}: ${m.mes}`); }
         const card = cardData();
-        const wi = await withTimeout(c.getWorldInfoPrompt(lines, Number(contextSize) || 8000, true, { personaDescription: card.persona || '', characterDescription: card.description || '', characterPersonality: card.personality || '', characterDepthPrompt: '', scenario: card.scenario || '', creatorNotes: '', trigger: 'normal' }), 8000, 'o lorebook demorou mais de 8s');
+        const wi = await withTimeout(c.getWorldInfoPrompt(lines, Number(contextSize) || 8000, true, { personaDescription: card.persona || '', characterDescription: card.description || '', characterPersonality: card.personality || '', characterDepthPrompt: '', scenario: card.scenario || '', creatorNotes: '', trigger: 'normal' }), 8000, 'the lorebook took more than 8s');
         const parts = [wi?.worldInfoString || ''];
         for (const d of wi?.worldInfoDepth ?? []) parts.push(...(d?.entries ?? []));
         return parts.map((x) => String(x || '').trim()).filter(Boolean).join('\n\n');
@@ -86,9 +86,9 @@ function withTimeout(promise, ms, why) {
 /** Reads a stream chunk by chunk; gives up when the user cancels or the provider stops sending. */
 async function nextChunk(it, signal, waitingFor) {
     let timer; let onAbort;
-    const stall = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`o modelo ficou ${STALL_MS / 1000}s sem mandar nada (${waitingFor})`)), STALL_MS); });
+    const stall = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`the model went ${STALL_MS / 1000}s without sending anything (${waitingFor})`)), STALL_MS); });
     const cancelled = new Promise((_, no) => {
-        onAbort = () => no(Object.assign(new Error('cancelado'), { name: 'AbortError' }));
+        onAbort = () => no(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
         if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
     });
     try { return await Promise.race([it.next(), stall, cancelled]); }
@@ -98,27 +98,27 @@ async function nextChunk(it, signal, waitingFor) {
 async function callModel(messages, signal) {
     const c = ctx();
     const s = settings();
-    if (!s.profileId) throw new Error('Escolha o Connection Profile do orquestrador em Extensões.');
-    if (!c.ConnectionManagerRequestService) throw new Error('Esta versão do SillyTavern não tem o Connection Manager para extensões. Atualize o ST.');
+    if (!s.profileId) throw new Error('Pick the orchestrator Connection Profile in Extensions.');
+    if (!c.ConnectionManagerRequestService) throw new Error('This SillyTavern version has no Connection Manager for extensions. Update ST.');
     const send = (stream) => c.ConnectionManagerRequestService.sendRequest(s.profileId, messages, Number(s.maxTokens) || 16000, { stream, signal, extractData: true, includePreset: true, includeInstruct: false });
     const plain = (res) => ({ content: typeof res === 'string' ? res : (res?.content ?? ''), reasoning: typeof res === 'string' ? '' : (res?.reasoning ?? '') });
-    if (!s.stream) { liveUpdate({ phase: 'Esperando a resposta inteira (streaming desligado)…' }); return plain(await send(false)); }
+    if (!s.stream) { liveUpdate({ phase: 'Waiting for the whole answer (streaming off)…' }); return plain(await send(false)); }
 
     let got = false;
     try {
-        liveUpdate({ phase: 'Request enviado. Esperando o primeiro pedaço…' });
-        const res = await withTimeout(send(true), STALL_MS, `a API ficou ${STALL_MS / 1000}s sem aceitar o request`);
+        liveUpdate({ phase: 'Request sent. Waiting for the first chunk…' });
+        const res = await withTimeout(send(true), STALL_MS, `the API went ${STALL_MS / 1000}s without accepting the request`);
         if (typeof res !== 'function') return plain(res);
         let content = ''; let reasoning = '';
         const it = res()[Symbol.asyncIterator]();
         try {
             for (;;) {
-                const step = await nextChunk(it, signal, got ? 'no meio da resposta' : 'antes do primeiro pedaço');
+                const step = await nextChunk(it, signal, got ? 'in the middle of the answer' : 'before the first chunk');
                 if (step.done) break;
                 got = true;
                 content = step.value?.text ?? content;
                 reasoning = step.value?.state?.reasoning ?? reasoning;
-                liveUpdate({ phase: content ? 'Escrevendo o JSON…' : 'Pensando…', reasoning, text: content });
+                liveUpdate({ phase: content ? 'Writing the JSON…' : 'Thinking…', reasoning, text: content });
             }
         } catch (err) {
             if (live) Object.assign(live, { reasoning, text: content });     // keep what arrived, for the log
@@ -129,17 +129,17 @@ async function callModel(messages, signal) {
     } catch (err) {
         if (got || userAborted || signal?.aborted) throw err;
         console.warn('[Requiem Orchestrator] streaming failed, trying without streaming:', err);
-        liveUpdate({ phase: 'Streaming falhou (' + (err?.message || err) + '). Tentando sem streaming…' });
+        liveUpdate({ phase: 'Streaming failed (' + (err?.message || err) + '). Trying without streaming…' });
         return plain(await send(false));
     }
 }
 
 function readAnswer(res, mode) {
     if (!String(res.content || '').trim()) {
-        throw new Error(res.reasoning ? 'o modelo gastou o limite de tokens pensando e não escreveu a resposta' : 'o modelo devolveu uma resposta vazia');
+        throw new Error(res.reasoning ? 'the model spent the token limit thinking and wrote no answer' : 'the model returned an empty answer');
     }
     const out = parseModelJson(res.content);
-    if (out.__repaired) { delete out.__repaired; live?.events.push({ t: Date.now(), msg: 'O JSON veio malformado e foi consertado automaticamente' }); }
+    if (out.__repaired) { delete out.__repaired; live?.events.push({ t: Date.now(), msg: 'The JSON came malformed and was repaired automatically' }); }
     validateOutput(out, mode);
     return out;
 }
@@ -153,7 +153,7 @@ async function askOrchestrator(payload, mode, signal) {
     } catch (first) {
         console.warn('[Requiem Orchestrator] first answer rejected:', first, res);
         if (live) live.attempts.push({ why: first.message, reasoning: res.reasoning, text: res.content });
-        liveUpdate({ phase: 'Resposta descartada (' + first.message + '). Pedindo de novo…', reasoning: '', text: '' });
+        liveUpdate({ phase: 'Answer discarded (' + first.message + '). Asking again…', reasoning: '', text: '' });
         if (String(res.content || '').trim()) {
             messages.push({ role: 'assistant', content: res.content });
             messages.push({ role: 'user', content: 'That was not usable: ' + first.message + ' Return the complete JSON object only, with no text before or after it.' });
@@ -185,7 +185,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     const choices = prev ? readChoices(prev.snap.id) : null;
     const base = prev ? prev.snap.state : emptyState();
     const transcript = buildTranscript(chat, upto, Number(settings().historyMessages) || 30, prev ? -1 : prevReplyIndex(chat, upto + 1));
-    setStatus('busy', 'Lendo o lorebook…');
+    setStatus('busy', 'Reading the lorebook…');
     const lorebook = await lorebookText(chat, upto, contextSize);
     // An OOC note may reject the last reply. Then the state on file describes a reply that never happened,
     // so the model also gets the scene the player last accepted, and the code rebuilds from it.
@@ -199,7 +199,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
 
     running = new AbortController(); userAborted = false;
-    setStatus('busy', 'Orquestrando…');
+    setStatus('busy', 'Orchestrating…');
     liveStart(payload);
     try {
         const { out, reasoning, raw } = await askOrchestrator(payload, 'scene', running.signal);
@@ -218,15 +218,15 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
             const marked = [replyIndex];
             chat[replyIndex].extra = chat[replyIndex].extra || {}; chat[replyIndex].extra[VOID_KEY] = true;
             if (isPureOoc(chat[u].mes)) { chat[u].extra = chat[u].extra || {}; chat[u].extra[VOID_KEY] = true; marked.push(u); }
-            live?.events.push({ t: Date.now(), msg: 'Resposta rejeitada por OOC: mensagens ' + marked.map((i) => '#' + i).join(' e ') + ' anuladas. A cena voltou para a última resposta aceita.' });
+            live?.events.push({ t: Date.now(), msg: 'Reply rejected by OOC: messages ' + marked.map((i) => '#' + i).join(' and ') + ' voided. The scene went back to the last accepted reply.' });
         }
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
-        setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('pt-BR')}t` : 'Briefing ok');
+        setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : 'Briefing ok');
         return snap;
     } catch (err) {
-        liveStop(userAborted ? 'Cancelado por você.' : (err?.message || String(err)));
+        liveStop(userAborted ? 'Cancelled by you.' : (err?.message || String(err)));
         throw err;
     } finally {
         running = null;
@@ -242,7 +242,7 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
     const s = settings();
     pendingSnap = null;
     if (!s.enabled || c.groupId || type === 'quiet' || type === 'impersonate') { inject(''); return; }
-    if (skipOnce) { skipOnce = false; inject(''); setStatus('idle', 'Orquestrador pulado neste turno'); return; }
+    if (skipOnce) { skipOnce = false; inject(''); setStatus('idle', 'Orchestrator skipped this turn'); return; }
 
     const chat = c.chat;
     if (!chat?.length) { inject(''); return; }
@@ -273,7 +273,7 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
             if (cached?.briefing && cached.src === hash(chat[u].mes) + ':' + (prev ? prev.snap.id : '0')) {
                 inject(cached.briefing);
                 pendingSnap = clone(cached);
-                setStatus('ok', 'Briefing reaproveitado');
+                setStatus('ok', 'Briefing reused');
                 return;
             }
         }
@@ -286,15 +286,15 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
     } catch (err) {
         console.error('[Requiem Orchestrator]', err);
         const aborted = userAborted || err?.name === 'AbortError';
-        setStatus('error', aborted ? 'Cancelado' : 'Falhou: ' + (err?.message || err));
+        setStatus('error', aborted ? 'Cancelled' : 'Failed: ' + (err?.message || err));
         const fallback = findSnapshot(chat, chat.length);
         if (!aborted && s.onFail === 'last' && fallback?.snap?.briefing) {
-            notify('warning', 'O orquestrador falhou. Seguindo com o último briefing. ' + (err?.message || ''));
+            notify('warning', 'The orchestrator failed. Going on with the last briefing. ' + (err?.message || ''));
             inject(fallback.snap.briefing);
             return;
         }
         inject('');
-        if (!aborted) notify('error', 'O orquestrador falhou e a geração foi parada: ' + (err?.message || err), { timeOut: 12000 });
+        if (!aborted) notify('error', 'The orchestrator failed and the generation was stopped: ' + (err?.message || err), { timeOut: 12000 });
         abort(true);
     } finally {
         // rejected replies and the OOC notes that rejected them never reach the storyteller
@@ -349,8 +349,8 @@ async function cmdInvalidate() {
     const c = ctx();
     const chat = c.chat;
     const last = chat[chat.length - 1];
-    if (!last || last.is_user) { notify('warning', 'A última mensagem não é uma resposta da IA.'); return; }
-    const reason = await ask('<h3>Invalidar a última resposta</h3>O que saiu errado? O motivo vira veto, nada dessa resposta vira fato, e ela é gerada de novo.');
+    if (!last || last.is_user) { notify('warning', 'The last message is not an AI reply.'); return; }
+    const reason = await ask('<h3>Invalidate the last reply</h3>What went wrong? The reason becomes a veto, nothing in that reply becomes a fact, and it is generated again.');
     if (reason === null) return;
     pendingReject = { reason, text: last.mes };
     await c.executeSlashCommandsWithOptions('/regenerate');
@@ -361,23 +361,23 @@ async function cmdRedoBriefing() {
     const chat = ctx().chat;
     const last = chat[chat.length - 1];
     if (last && !last.is_user) await ctx().executeSlashCommandsWithOptions('/regenerate');
-    else notify('info', 'O briefing será refeito na próxima geração.');
+    else notify('info', 'The briefing will be redone on the next generation.');
 }
 
-function cmdSkip() { skipOnce = true; notify('info', 'O orquestrador não roda na próxima geração.'); }
+function cmdSkip() { skipOnce = true; notify('info', 'The orchestrator will not run on the next generation.'); }
 
 async function cmdReplan() {
     const c = ctx();
     const cur = current();
-    if (!cur) { notify('warning', 'Ainda não há estado neste chat.'); return; }
+    if (!cur) { notify('warning', 'This chat has no state yet.'); return; }
     if (running) return;
     running = new AbortController(); userAborted = false;
-    const toast = notify('info', 'Refazendo os paths…', { timeOut: 0, extendedTimeOut: 0 });
+    const toast = notify('info', 'Redoing the paths…', { timeOut: 0, extendedTimeOut: 0 });
     try {
         const transcript = buildTranscript(c.chat, c.chat.length - 1, Number(settings().historyMessages) || 30);
         const lorebook = await lorebookText(c.chat, c.chat.length - 1, 0);
         const payload = buildUserPayload({ lorebook, card: cardData(), state: cur.snap.state, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: 'replan' });
-        liveStart(payload, 'Refazer paths');
+        liveStart(payload, 'Redo paths');
         const { out } = await askOrchestrator(payload, 'replan', running.signal);
         const { state } = applyOutput(cur.snap.state, { plot: out.plot }, cur.snap.turn);
         cur.snap.state.plot = state.plot;
@@ -386,8 +386,8 @@ async function cmdReplan() {
         liveStop('');
     } catch (err) {
         console.error('[Requiem Orchestrator]', err);
-        liveStop(userAborted ? 'Cancelado por você.' : (err?.message || String(err)));
-        if (!userAborted) notify('error', 'Não deu pra refazer os paths: ' + (err?.message || err));
+        liveStop(userAborted ? 'Cancelled by you.' : (err?.message || String(err)));
+        if (!userAborted) notify('error', 'Could not redo the paths: ' + (err?.message || err));
     } finally {
         running = null;
         if (toast) globalThis.toastr?.clear?.(toast);
@@ -421,19 +421,19 @@ function setStatus(kind, text) {
 
 // ---------------------------------------------------------------- live view of the orchestrator call
 
-function cancelRun(source) { if (running) { userAborted = true; live?.events.push({ t: Date.now(), msg: typeof source === 'string' ? source : 'Cancelado pelo botão do painel' }); running.abort(); } }
+function cancelRun(source) { if (running) { userAborted = true; live?.events.push({ t: Date.now(), msg: typeof source === 'string' ? source : 'Cancelled with the panel button' }); running.abort(); } }
 
 const runs = [];              // finished runs of this session, newest first (the log)
 const clock = (t) => new Date(t).toLocaleTimeString();
 
-function liveStart(payload, kind = 'Turno') {
+function liveStart(payload, kind = 'Turn') {
     const prof = profiles().find((x) => x.id === settings().profileId);
     const system = systemText();
     live = { kind, start: Date.now(), end: 0, done: false, error: '', phase: '', reasoning: '', text: '', attempts: [], events: [], system, payload: String(payload),
         backTo: activeTab === 'live' ? 'estado' : activeTab,
-        info: `${prof?.name || 'sem profile'} · preset ${settings().presetName} · prompt com ~${Math.round((system.length + String(payload).length) / 4)} tokens · limite de resposta ${settings().maxTokens} tokens · streaming ${settings().stream ? 'ligado' : 'desligado'}` };
+        info: `${prof?.name || 'no profile'} · preset ${settings().presetName} · prompt ~${Math.round((system.length + String(payload).length) / 4)} tokens · response limit ${settings().maxTokens} tokens · streaming ${settings().stream ? 'on' : 'off'}` };
     runs.unshift(live); runs.length = Math.min(runs.length, 10);
-    liveUpdate({ phase: 'Montando o request…' });
+    liveUpdate({ phase: 'Building the request…' });
     clearInterval(liveTimer);
     liveTimer = setInterval(liveTick, 1000);
     if (settings().autoOpen) { document.getElementById('rqo_panel')?.classList.remove('rqo-hidden'); activeTab = 'live'; }
@@ -444,7 +444,7 @@ function liveStart(payload, kind = 'Turno') {
 function liveStop(error) {
     clearInterval(liveTimer); liveTimer = null;
     if (!live || live.done) return;
-    liveUpdate({ phase: error ? 'Falhou: ' + error : 'Terminou com sucesso' });
+    liveUpdate({ phase: error ? 'Failed: ' + error : 'Finished successfully' });
     clearTimeout(livePaint); livePaint = null;
     live.done = true; live.end = Date.now(); live.error = error || '';
     live.usage = usageText(live);
@@ -465,13 +465,13 @@ function liveUpdate(patch) {
 function liveTick() {
     if (!live) return;
     const secs = Math.round(((live.done ? live.end : Date.now()) - live.start) / 1000);
-    if (!live.done) setStatus('busy', `Orquestrando… ${secs}s`);
+    if (!live.done) setStatus('busy', `Orchestrating… ${secs}s`);
     if (activeTab !== 'live' || document.getElementById('rqo_panel')?.classList.contains('rqo-hidden')) return;
     const set = (id, text) => { const n = document.getElementById(id); if (n && n.textContent !== text) { const stick = n.scrollHeight - n.scrollTop - n.clientHeight < 40; n.textContent = text; if (stick) n.scrollTop = n.scrollHeight; } };
     set('rqo_live_phase', `${live.phase} (${secs}s)`);
     set('rqo_live_events', eventsText(live));
-    set('rqo_live_reasoning', live.reasoning || '(o modelo não mandou reasoning)');
-    set('rqo_live_text', live.text || '(nada)');
+    set('rqo_live_reasoning', live.reasoning || '(the model sent no reasoning)');
+    set('rqo_live_text', live.text || '(nothing)');
 }
 
 /** The ST request service returns only text, not the provider's usage numbers: this is a character-based estimate. */
@@ -487,53 +487,53 @@ function usageText(r) {
     const input = tk(r.system) + tk(r.payload);
     const think = tk(r.reasoning) + r.attempts.reduce((n, a) => n + tk(a.reasoning), 0);
     const answer = tk(r.text) + r.attempts.reduce((n, a) => n + tk(a.text), 0);
-    return `Consumo estimado: entrada ~${input * calls} · reasoning ~${think} · resposta ~${answer} · total ~${input * calls + think + answer} tokens` + (calls > 1 ? ` (${calls} chamadas)` : '') + '. Estimativa por tamanho do texto: o ST não devolve o número real nesta chamada.';
+    return `Estimated usage: input ~${input * calls} · reasoning ~${think} · answer ~${answer} · total ~${input * calls + think + answer} tokens` + (calls > 1 ? ` (${calls} calls)` : '') + '. Estimated from text length: ST does not return the real number for this call.';
 }
 
 const eventsText = (r) => r.events.map((e) => `${clock(e.t)}  ${e.msg}`).join('\n');
 
 function runText(r) {
     const secs = Math.round(((r.done ? r.end : Date.now()) - r.start) / 1000);
-    return [`=== Requiem Orchestrator · ${r.kind} · ${new Date(r.start).toLocaleString()} · ${secs}s ===`, r.info, r.usage || '', r.error ? 'ERRO: ' + r.error : 'OK', '', '--- EVENTOS ---', eventsText(r),
-        ...r.attempts.flatMap((a, i) => ['', `--- TENTATIVA ${i + 1} DESCARTADA: ${a.why} ---`, 'REASONING:', a.reasoning || '(vazio)', 'RESPOSTA:', a.text || '(vazia)']),
-        '', '--- REASONING (última chamada) ---', r.reasoning || '(vazio)', '', '--- RESPOSTA (última chamada) ---', r.text || '(vazia)', ...(r.snap ? ['', '--- BRIEFING FINAL (o que o storyteller recebeu) ---', r.snap.briefing || '(vazio)', '', '--- ESTADO DEPOIS DO TURNO (abas Estado, Fatos, Plot, Tentativas, Diretivas) ---', JSON.stringify(r.snap.state, null, 1)] : []),
-        '', '--- DADOS ENVIADOS ---', r.payload].join('\n');
+    return [`=== Requiem Orchestrator · ${r.kind} · ${new Date(r.start).toLocaleString()} · ${secs}s ===`, r.info, r.usage || '', r.error ? 'ERROR: ' + r.error : 'OK', '', '--- EVENTS ---', eventsText(r),
+        ...r.attempts.flatMap((a, i) => ['', `--- ATTEMPT ${i + 1} DISCARDED: ${a.why} ---`, 'REASONING:', a.reasoning || '(empty)', 'ANSWER:', a.text || '(empty)']),
+        '', '--- REASONING (last call) ---', r.reasoning || '(empty)', '', '--- ANSWER (last call) ---', r.text || '(empty)', ...(r.snap ? ['', '--- FINAL BRIEFING (what the storyteller received) ---', r.snap.briefing || '(empty)', '', '--- STATE AFTER THE TURN (tabs State, Facts, Plot, Tried, Directives) ---', JSON.stringify(r.snap.state, null, 1)] : []),
+        '', '--- DATA SENT ---', r.payload].join('\n');
 }
 
 async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); notify('success', 'Log copiado.'); }
+    try { await navigator.clipboard.writeText(text); notify('success', 'Log copied.'); }
     catch { ctx().callGenericPopup(el('textarea', { class: 'text_pole rqo-ta', rows: '20', text }), ctx().POPUP_TYPE.TEXT, '', { wide: true, large: true }); }
 }
 
 function liveView() {
-    if (!runs.length) return [el('div', { class: 'rqo-muted', text: 'Nenhuma chamada ao orquestrador nesta sessão ainda. Quando ele rodar, o reasoning aparece aqui ao vivo, e o registro de cada chamada fica guardado (até recarregar a página).' })];
+    if (!runs.length) return [el('div', { class: 'rqo-muted', text: 'No orchestrator call in this session yet. When it runs, the reasoning shows here live, and the record of each call is kept (until the page reloads).' })];
     const r = runs[0];
     const pre = (text, cls = '') => el('pre', { class: 'rqo-pre rqo-live ' + cls, text });
     const older = runs.slice(1).map((o) => el('details', { class: 'rqo-card' }, [
-        el('summary', { text: `${clock(o.start)} · ${o.kind} · ${o.error ? 'falhou: ' + o.error : 'ok'}` }),
-        btn('Copiar este log', () => copyText(runText(o)), 'rqo-small'), pre(runText(o)),
+        el('summary', { text: `${clock(o.start)} · ${o.kind} · ${o.error ? 'failed: ' + o.error : 'ok'}` }),
+        btn('Copy this log', () => copyText(runText(o)), 'rqo-small'), pre(runText(o)),
     ]));
     return [
-        el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copiar o log', () => copyText(runText(r)), 'rqo-small') : btn('Cancelar', () => cancelRun(), 'rqo-small')]),
+        el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copy the log', () => copyText(runText(r)), 'rqo-small') : btn('Cancel', () => cancelRun(), 'rqo-small')]),
         el('div', { class: 'rqo-muted', text: `${r.kind} · ${r.info}` }),
         r.usage ? el('div', { class: 'rqo-muted', text: r.usage }) : null,
-        el('b', { text: 'Eventos' }),
+        el('b', { text: 'Events' }),
         el('pre', { id: 'rqo_live_events', class: 'rqo-pre rqo-live rqo-live-small', text: '' }),
-        ...r.attempts.map((a, i) => el('details', { class: 'rqo-card' }, [el('summary', { text: `Tentativa ${i + 1} descartada: ${a.why}` }), pre('REASONING\n' + (a.reasoning || '(vazio)') + '\n\nRESPOSTA\n' + (a.text || '(vazia)'))])),
-        el('b', { text: r.done ? 'Reasoning da última chamada' : 'Reasoning ao vivo' }),
+        ...r.attempts.map((a, i) => el('details', { class: 'rqo-card' }, [el('summary', { text: `Attempt ${i + 1} discarded: ${a.why}` }), pre('REASONING\n' + (a.reasoning || '(empty)') + '\n\nANSWER\n' + (a.text || '(empty)'))])),
+        el('b', { text: r.done ? 'Reasoning of the last call' : 'Live reasoning' }),
         el('pre', { id: 'rqo_live_reasoning', class: 'rqo-pre rqo-live', text: '' }),
-        el('b', { text: r.done ? 'Resposta do modelo' : 'Resposta (JSON) chegando' }),
+        el('b', { text: r.done ? 'Model answer' : 'Answer (JSON) arriving' }),
         el('pre', { id: 'rqo_live_text', class: 'rqo-pre rqo-live rqo-live-small', text: '' }),
-        el('details', { class: 'rqo-card' }, [el('summary', { text: 'Dados enviados ao orquestrador (card, estado, mensagens)' }), pre(r.payload)]),
-        el('details', { class: 'rqo-card' }, [el('summary', { text: 'Instruções enviadas (preset do orquestrador)' }), pre(r.system)]),
-        older.length ? el('b', { text: 'Chamadas anteriores' }) : null,
+        el('details', { class: 'rqo-card' }, [el('summary', { text: 'Data sent to the orchestrator (card, state, messages)' }), pre(r.payload)]),
+        el('details', { class: 'rqo-card' }, [el('summary', { text: 'Instructions sent (orchestrator preset)' }), pre(r.system)]),
+        older.length ? el('b', { text: 'Earlier calls' }) : null,
         ...older,
     ];
 }
 
 // ---------------------------------------------------------------- panel
 
-const TABS = [['estado', 'Estado'], ['fatos', 'Fatos'], ['plot', 'Plot'], ['tent', 'Tentativas'], ['regras', 'Diretivas'], ['brief', 'Briefing'], ['live', 'Log']];
+const TABS = [['estado', 'State'], ['fatos', 'Facts'], ['plot', 'Plot'], ['tent', 'Tried'], ['regras', 'Directives'], ['brief', 'Briefing'], ['live', 'Log']];
 
 function buildPanel() {
     if (document.getElementById('rqo_panel')) return;
@@ -541,7 +541,7 @@ function buildPanel() {
         el('div', { class: 'rqo-head' }, [
             el('div', {}, [el('div', { class: 'rqo-title', text: 'Orchestrator' }), el('div', { id: 'rqo_sub', class: 'rqo-muted' })]),
             el('span', { id: 'rqo_status', class: 'rqo-status' }),
-            el('button', { class: 'rqo-x', type: 'button', 'aria-label': 'Fechar painel', text: '×', onclick: togglePanel }),
+            el('button', { class: 'rqo-x', type: 'button', 'aria-label': 'Close panel', text: '×', onclick: togglePanel }),
         ]),
         el('div', { id: 'rqo_tabs', class: 'rqo-tabs', role: 'tablist' }),
         el('div', { id: 'rqo_body', class: 'rqo-body' }),
@@ -562,7 +562,7 @@ function renderPanel() {
     const c = ctx();
     const cur = current();
     const prof = profiles().find((x) => x.id === settings().profileId);
-    document.getElementById('rqo_sub').textContent = `Chat: ${c.name2 || '—'}` + (cur ? ` · turno ${cur.snap.turn}` : '') + ` · ${prof?.name || 'sem profile'}`;
+    document.getElementById('rqo_sub').textContent = `Chat: ${c.name2 || '—'}` + (cur ? ` · turn ${cur.snap.turn}` : '') + ` · ${prof?.name || 'no profile'}`;
     setStatus(lastStatus.kind, lastStatus.text);
 
     const tabs = document.getElementById('rqo_tabs');
@@ -575,7 +575,7 @@ function renderPanel() {
         return;
     }
     if (!cur) {
-        body.replaceChildren(el('div', { class: 'rqo-muted', text: 'Este chat ainda não tem estado. Ele é criado quando você mandar a próxima mensagem com o orquestrador ligado.' }));
+        body.replaceChildren(el('div', { class: 'rqo-muted', text: 'This chat has no state yet. It is created when you send your next message with the orchestrator on.' }));
         return;
     }
     const st = cur.snap.state;
@@ -586,29 +586,29 @@ function renderPanel() {
 function tabEstado(st) {
     return [
         el('div', { class: 'rqo-grid2' }, [
-            card([label('Data da história'), el('b', { text: timeLabel(st) || 'não definida' }), el('div', { class: 'rqo-muted', text: 'calculada pelo código' })]),
-            card([label('Cena'), el('b', { text: st.scene.location || '—' }), el('div', { class: 'rqo-muted', text: 'Presentes: ' + (st.scene.present.join(', ') || '—') })]),
+            card([label('Story date'), el('b', { text: timeLabel(st) || 'not set' }), el('div', { class: 'rqo-muted', text: 'computed by the code' })]),
+            card([label('Scene'), el('b', { text: st.scene.location || '—' }), el('div', { class: 'rqo-muted', text: 'Present: ' + (st.scene.present.join(', ') || '—') })]),
         ]),
-        st.scene.physics && card([label('Posições'), el('div', { text: st.scene.physics })]),
-        card([label('Goals'), row('História:', st.goals.story), ...st.goals.npcs.map((n) => row(n.npc + ':', n.goal + (n.stance ? ' · ' + n.stance : ''))), row('Etapa atual:', st.goals.stage), row('Próxima:', st.goals.next)]),
-        st.relationship.length ? card([label('Relação'), ...st.relationship.map((r) => row(r.npc + ':', r.value))]) : null,
-        card([label('Linha do tempo'), ...(st.timeline.length ? st.timeline.map((t) => el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Dia ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })])) : [el('div', { class: 'rqo-muted', text: 'vazia' })])]),
+        st.scene.physics && card([label('Positions'), el('div', { text: st.scene.physics })]),
+        card([label('Goals'), row('Story:', st.goals.story), ...st.goals.npcs.map((n) => row(n.npc + ':', n.goal + (n.stance ? ' · ' + n.stance : ''))), row('Current stage:', st.goals.stage), row('Next:', st.goals.next)]),
+        st.relationship.length ? card([label('Relationship'), ...st.relationship.map((r) => row(r.npc + ':', r.value))]) : null,
+        card([label('Timeline'), ...(st.timeline.length ? st.timeline.map((t) => el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Day ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })])) : [el('div', { class: 'rqo-muted', text: 'empty' })])]),
     ];
 }
 
 function tabFatos(st) {
     const items = st.facts.map((f) => card([
-        el('div', { class: 'rqo-between' }, [el('span', { class: 'rqo-muted', text: `${f.id} · ${f.kind} · turno ${f.turn}` + (f.locked ? ' · editado por você' : '') }), el('span', {}, [
-            btn('Editar', async () => { const t = await ask('Editar o fato', f.text); if (t) mutate((s) => { const x = s.facts.find((y) => y.id === f.id); x.text = t; x.locked = true; }); }, 'rqo-small'),
-            btn('Apagar', () => mutate((s) => { s.facts = s.facts.filter((y) => y.id !== f.id); }), 'rqo-small'),
+        el('div', { class: 'rqo-between' }, [el('span', { class: 'rqo-muted', text: `${f.id} · ${f.kind} · turn ${f.turn}` + (f.locked ? ' · edited by you' : '') }), el('span', {}, [
+            btn('Edit', async () => { const t = await ask('Edit the fact', f.text); if (t) mutate((s) => { const x = s.facts.find((y) => y.id === f.id); x.text = t; x.locked = true; }); }, 'rqo-small'),
+            btn('Delete', () => mutate((s) => { s.facts = s.facts.filter((y) => y.id !== f.id); }), 'rqo-small'),
         ])]),
         el('div', { text: f.text }),
-        el('div', { class: 'rqo-muted', text: 'Sabem: ' + (f.known_by.join(', ') || 'ninguém listado') }),
+        el('div', { class: 'rqo-muted', text: 'Known by: ' + (f.known_by.join(', ') || 'nobody listed') }),
     ]));
     return [
-        el('div', { class: 'rqo-muted', text: 'Fatos que o orquestrador registrou. Editar trava o fato: a IA não muda mais.' }),
+        el('div', { class: 'rqo-muted', text: 'Facts the orchestrator recorded. Editing locks the fact: the AI no longer changes it.' }),
         ...items,
-        btn('Adicionar fato', async () => { const t = await ask('Novo fato (como aconteceu na cena)'); if (t) mutate((s) => { s.facts.push({ id: 'f' + String(s.nextFact++).padStart(3, '0'), text: t, kind: 'player', known_by: [], turn: -1, locked: true }); }); }),
+        btn('Add fact', async () => { const t = await ask('New fact (as it happened in the scene)'); if (t) mutate((s) => { s.facts.push({ id: 'f' + String(s.nextFact++).padStart(3, '0'), text: t, kind: 'player', known_by: [], turn: -1, locked: true }); }); }),
     ];
 }
 
@@ -619,78 +619,78 @@ function tabPlot(st) {
         const sug = st.plot.suggested.includes(p.id);
         const overridden = ch.sel.length > 0 || (!!ch.custom.trim());
         const kids = [
-            el('div', { class: 'rqo-between' }, [el('b', { text: `Path ${p.id} · ${p.title}` }), el('span', { class: 'rqo-tag ' + (sel ? 'rqo-tag-sel' : neg ? 'rqo-tag-den' : sug && !overridden ? 'rqo-tag-sug' : ''), text: sel ? '✔ ESCOLHIDO POR VOCÊ' : neg ? '✖ NEGADO' : sug ? (overridden ? 'era a escolha do orquestrador' : '★ ESCOLHA DO ORQUESTRADOR') : '' })]),
+            el('div', { class: 'rqo-between' }, [el('b', { text: `Path ${p.id} · ${p.title}` }), el('span', { class: 'rqo-tag ' + (sel ? 'rqo-tag-sel' : neg ? 'rqo-tag-den' : sug && !overridden ? 'rqo-tag-sug' : ''), text: sel ? '✔ CHOSEN BY YOU' : neg ? '✖ DENIED' : sug ? (overridden ? 'it was the orchestrator pick' : '★ ORCHESTRATOR PICK') : '' })]),
             el('div', { text: p.text }),
             el('div', { class: 'rqo-muted', text: p.verdict }),
             el('div', { class: 'rqo-row' }, [
-                btn('Escolher', () => { if (sel) ch.sel = ch.sel.filter((x) => x !== p.id); else { ch.sel.push(p.id); delete ch.neg[p.id]; } saveChoices(); renderPanel(); }, sel ? 'rqo-on' : ''),
-                btn('Negar', () => { if (neg) delete ch.neg[p.id]; else { ch.neg[p.id] = ''; ch.sel = ch.sel.filter((x) => x !== p.id); } saveChoices(); renderPanel(); }, neg ? 'rqo-neg' : ''),
+                btn('Choose', () => { if (sel) ch.sel = ch.sel.filter((x) => x !== p.id); else { ch.sel.push(p.id); delete ch.neg[p.id]; } saveChoices(); renderPanel(); }, sel ? 'rqo-on' : ''),
+                btn('Deny', () => { if (neg) delete ch.neg[p.id]; else { ch.neg[p.id] = ''; ch.sel = ch.sel.filter((x) => x !== p.id); } saveChoices(); renderPanel(); }, neg ? 'rqo-neg' : ''),
             ]),
         ];
         if (neg) {
-            const ta = el('textarea', { class: 'text_pole rqo-ta', 'aria-label': 'Motivo de negar o path', placeholder: 'Motivo (opcional). Ex.: ela nunca faria isso na frente dos amigos.', oninput: (e) => { ch.neg[p.id] = e.target.value; saveChoices(); } });
+            const ta = el('textarea', { class: 'text_pole rqo-ta', 'aria-label': 'Reason for denying the path', placeholder: 'Reason (optional). E.g.: she would never do that in front of her friends.', oninput: (e) => { ch.neg[p.id] = e.target.value; saveChoices(); } });
             ta.value = ch.neg[p.id] || '';
-            kids.push(ta, el('div', { class: 'rqo-muted', text: 'O motivo vai pro orquestrador: pode virar fato, diretiva ou lição em Tentativas.' }));
+            kids.push(ta, el('div', { class: 'rqo-muted', text: 'The reason goes to the orchestrator: it can become a fact, a directive or a lesson in Tried.' }));
         }
         return card(kids, sel ? 'rqo-sel' : neg ? 'rqo-den' : sug && !overridden ? 'rqo-sug' : '');
     });
-    const custom = el('textarea', { id: 'rqo_custom', class: 'text_pole rqo-ta', placeholder: 'Escreva o que você quer que aconteça.', oninput: (e) => { ch.custom = e.target.value; saveChoices(); const s = document.getElementById('rqo_plan'); if (s) s.textContent = planSummary(ch); } });
+    const custom = el('textarea', { id: 'rqo_custom', class: 'text_pole rqo-ta', placeholder: 'Write what you want to happen.', oninput: (e) => { ch.custom = e.target.value; saveChoices(); const s = document.getElementById('rqo_plan'); if (s) s.textContent = planSummary(ch); } });
     custom.value = ch.custom || '';
     return [
-        el('div', { class: 'rqo-muted', text: 'Plano pro próximo beat. Fica só aqui, não vai pro texto do chat. Ajuste se quiser e mande sua mensagem normal.' }),
-        card([row('Etapa:', st.goals.stage), row('O que trava:', st.plot.blocking), row('Abordagem atual:', st.plot.approach), row('Movimento deste turno:', st.plot.move)]),
+        el('div', { class: 'rqo-muted', text: 'Plan for the next beat. It stays here only, it does not go into the chat text. Adjust it if you want and send your normal message.' }),
+        card([row('Stage:', st.goals.stage), row('What blocks:', st.plot.blocking), row('Current approach:', st.plot.approach), row('Move this turn:', st.plot.move)]),
         el('b', { text: 'Paths' }),
-        ...(paths.length ? paths : [el('div', { class: 'rqo-muted', text: 'Nenhum path sugerido.' })]),
-        st.plot.reason && el('div', { class: 'rqo-muted', text: 'Motivo da sugestão: ' + st.plot.reason }),
-        card([el('label', { for: 'rqo_custom' }, [el('b', { text: 'Path custom (seu)' })]), custom, el('div', { class: 'rqo-muted', text: 'Sem nenhum path escolhido: o custom substitui todos. Com path escolhido: o custom complementa.' })], 'rqo-dash'),
-        card([el('b', { text: 'O que vai valer: ' }), el('span', { id: 'rqo_plan', text: planSummary(ch) })]),
-        el('div', { class: 'rqo-row' }, [el('span', { class: 'rqo-ok', text: 'Salvo sozinho. Vale quando você mandar a próxima mensagem.' }), btn('Refazer os paths', cmdReplan)]),
-        st.plot.denied.length ? card([label('Negados nesta cena'), ...st.plot.denied.map((d) => el('div', { text: '• ' + d.text + (d.reason ? ' (' + d.reason + ')' : '') }))]) : null,
+        ...(paths.length ? paths : [el('div', { class: 'rqo-muted', text: 'No path suggested.' })]),
+        st.plot.reason && el('div', { class: 'rqo-muted', text: 'Reason for the suggestion: ' + st.plot.reason }),
+        card([el('label', { for: 'rqo_custom' }, [el('b', { text: 'Custom path (yours)' })]), custom, el('div', { class: 'rqo-muted', text: 'With no path chosen: the custom path replaces all. With a chosen path: the custom path complements it.' })], 'rqo-dash'),
+        card([el('b', { text: 'What will apply: ' }), el('span', { id: 'rqo_plan', text: planSummary(ch) })]),
+        el('div', { class: 'rqo-row' }, [el('span', { class: 'rqo-ok', text: 'Saved automatically. Applies when you send your next message.' }), btn('Redo the paths', cmdReplan)]),
+        st.plot.denied.length ? card([label('Denied in this scene'), ...st.plot.denied.map((d) => el('div', { text: '• ' + d.text + (d.reason ? ' (' + d.reason + ')' : '') }))]) : null,
     ];
 }
 
 function planSummary(ch) {
     const neg = Object.keys(ch.neg);
-    let t = ch.sel.length ? 'seguir ' + ch.sel.join(' + ') + (ch.custom.trim() ? ', complementado pelo seu custom' : '') : (ch.custom.trim() ? 'só o seu path custom, os da IA são ignorados' : 'nada escolhido por você: vale a escolha do orquestrador (marcada com ★), fora os negados');
-    if (neg.length) t += '. Negado: ' + neg.join(', ') + ' (não volta a ser sugerido nesta cena)';
+    let t = ch.sel.length ? 'follow ' + ch.sel.join(' + ') + (ch.custom.trim() ? ', complemented by your custom path' : '') : (ch.custom.trim() ? 'only your custom path, the AI paths are ignored' : 'nothing chosen by you: the orchestrator pick (marked ★) applies, minus the denied ones');
+    if (neg.length) t += '. Denied: ' + neg.join(', ') + ' (not suggested again in this scene)';
     return t + '.';
 }
 
 function tabTent(st) {
     return [
-        el('b', { class: 'rqo-ok', text: 'Funcionando' }),
-        ...(st.working.length ? st.working.map((w) => card([el('div', { text: w.text }), w.evidence && el('div', { class: 'rqo-muted', text: 'Evidência: ' + w.evidence })])) : [el('div', { class: 'rqo-muted', text: 'nada registrado' })]),
-        el('b', { class: 'rqo-bad', text: 'Já tentado, não repetir' }),
+        el('b', { class: 'rqo-ok', text: 'Working' }),
+        ...(st.working.length ? st.working.map((w) => card([el('div', { text: w.text }), w.evidence && el('div', { class: 'rqo-muted', text: 'Evidence: ' + w.evidence })])) : [el('div', { class: 'rqo-muted', text: 'nothing recorded' })]),
+        el('b', { class: 'rqo-bad', text: 'Already tried, do not repeat' }),
         ...(st.tried.length ? st.tried.map((x, i) => card([
-            el('div', { class: 'rqo-between' }, [el('span', { text: x.approach }), btn('Apagar', () => mutate((s) => { s.tried.splice(i, 1); }), 'rqo-small')]),
-            el('div', { class: 'rqo-muted', text: 'Resultado: ' + (x.result || '—') }),
-            el('div', { class: 'rqo-accent', text: 'Lição: ' + (x.lesson || '—') }),
-        ])) : [el('div', { class: 'rqo-muted', text: 'nada registrado' })]),
+            el('div', { class: 'rqo-between' }, [el('span', { text: x.approach }), btn('Delete', () => mutate((s) => { s.tried.splice(i, 1); }), 'rqo-small')]),
+            el('div', { class: 'rqo-muted', text: 'Result: ' + (x.result || '—') }),
+            el('div', { class: 'rqo-accent', text: 'Lesson: ' + (x.lesson || '—') }),
+        ])) : [el('div', { class: 'rqo-muted', text: 'nothing recorded' })]),
     ];
 }
 
 function tabRegras(st) {
     const block = (title, key, hint) => [
         el('b', { text: title }),
-        ...(st[key].length ? st[key].map((d, i) => card([el('div', { class: 'rqo-between' }, [el('span', { text: d.text + (key === 'vetoes' ? (d.scope === 'scene' ? ' · só nesta cena' + (d.where ? ' (' + d.where + ')' : '') : ' · sempre') : '') }), btn('Apagar', () => mutate((s) => { s[key].splice(i, 1); }), 'rqo-small')])])) : [el('div', { class: 'rqo-muted', text: 'nenhum' })]),
-        btn('Adicionar', async () => { const t = await ask(hint); if (t) mutate((s) => { s[key].push(key === 'vetoes' ? { text: t, turn: -1, scope: 'story' } : { text: t, turn: -1 }); }); }),
+        ...(st[key].length ? st[key].map((d, i) => card([el('div', { class: 'rqo-between' }, [el('span', { text: d.text + (key === 'vetoes' ? (d.scope === 'scene' ? ' · this scene only' + (d.where ? ' (' + d.where + ')' : '') : ' · always') : '') }), btn('Delete', () => mutate((s) => { s[key].splice(i, 1); }), 'rqo-small')])])) : [el('div', { class: 'rqo-muted', text: 'none' })]),
+        btn('Add', async () => { const t = await ask(hint); if (t) mutate((s) => { s[key].push(key === 'vetoes' ? { text: t, turn: -1, scope: 'story' } : { text: t, turn: -1 }); }); }),
     ];
     return [
-        el('div', { class: 'rqo-muted', text: 'Vêm dos seus OOCs e das respostas que você invalidou. Veto "só nesta cena" sai sozinho quando a história deixa aquela situação; veto "sempre" fica até você apagar.' }),
-        ...block('Diretivas (o que você quer)', 'directives', 'Nova diretiva'),
-        ...block('Vetos (o que não pode aparecer)', 'vetoes', 'Novo veto'),
+        el('div', { class: 'rqo-muted', text: 'They come from your OOCs and from the replies you invalidated. A "this scene only" veto goes away by itself when the story leaves that situation; an "always" veto stays until you delete it.' }),
+        ...block('Directives (what you want)', 'directives', 'New directive'),
+        ...block('Vetoes (what must not appear)', 'vetoes', 'New veto'),
     ];
 }
 
 function tabBrief(st, snap) {
     return [
-        el('div', { class: 'rqo-muted', text: 'O que o storyteller recebeu neste turno.' }),
-        el('pre', { class: 'rqo-pre', text: snap.briefing || '(vazio)' }),
+        el('div', { class: 'rqo-muted', text: 'What the storyteller received this turn.' }),
+        el('pre', { class: 'rqo-pre', text: snap.briefing || '(empty)' }),
         el('div', { class: 'rqo-row' }, [
-            btn('Refazer o briefing', cmdRedoBriefing),
-            btn('Ver o reasoning', () => ctx().callGenericPopup(el('pre', { class: 'rqo-pre', text: (snap.reasoning || '(o modelo não devolveu reasoning)') + '\n\n----- resposta bruta -----\n' + (snap.raw || '') }), ctx().POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true })),
+            btn('Redo the briefing', cmdRedoBriefing),
+            btn('See the reasoning', () => ctx().callGenericPopup(el('pre', { class: 'rqo-pre', text: (snap.reasoning || '(the model returned no reasoning)') + '\n\n----- raw answer -----\n' + (snap.raw || '') }), ctx().POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true })),
         ]),
-        snap.log?.length ? card([label('Avisos do validador'), ...snap.log.map((l) => el('div', { class: 'rqo-muted', text: l }))]) : null,
+        snap.log?.length ? card([label('Validator warnings'), ...snap.log.map((l) => el('div', { class: 'rqo-muted', text: l }))]) : null,
     ];
 }
 
@@ -700,7 +700,7 @@ function addSendButton() {
     if (document.getElementById('rqo_button')) return;
     const host = document.getElementById('rightSendForm');
     if (!host) return;
-    host.prepend(el('div', { id: 'rqo_button', class: 'fa-solid fa-compass interactable', title: 'Requiem Orchestrator', tabindex: '0', role: 'button', 'aria-label': 'Abrir o painel do Orchestrator', onclick: togglePanel, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePanel(); } } }));
+    host.prepend(el('div', { id: 'rqo_button', class: 'fa-solid fa-compass interactable', title: 'Requiem Orchestrator', tabindex: '0', role: 'button', 'aria-label': 'Open the Orchestrator panel', onclick: togglePanel, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePanel(); } } }));
 }
 
 function addWandItems() {
@@ -709,9 +709,9 @@ function addWandItems() {
     if (!menu) return;
     const item = (icon, text, fn) => el('div', { class: 'list-group-item flex-container flexGap5 interactable', tabindex: '0', onclick: fn }, [el('div', { class: 'fa-fw fa-solid ' + icon + ' extensionsMenuExtensionButton' }), el('span', { text })]);
     menu.append(el('div', { id: 'rqo_wand', class: 'extension_container' }, [
-        item('fa-ban', 'Orchestrator: invalidar a última resposta', cmdInvalidate),
-        item('fa-rotate', 'Orchestrator: refazer o briefing', cmdRedoBriefing),
-        item('fa-forward', 'Orchestrator: pular neste turno', cmdSkip),
+        item('fa-ban', 'Orchestrator: invalidate the last reply', cmdInvalidate),
+        item('fa-rotate', 'Orchestrator: redo the briefing', cmdRedoBriefing),
+        item('fa-forward', 'Orchestrator: skip this turn', cmdSkip),
     ]));
 }
 
@@ -730,17 +730,17 @@ function addSettings() {
     if (!presets.includes(s.presetName)) presets = [s.presetName, ...presets];
 
     const content = el('div', { class: 'inline-drawer-content' }, [
-        check('rqo_enabled', 'enabled', 'Ligado'),
-        field('rqo_profile', 'Modelo do orquestrador (Connection Profile)', select('rqo_profile', [['', '— escolha —'], ...profiles().map((p) => [p.id, p.name])], s.profileId, (v) => { s.profileId = v; })),
-        field('rqo_preset', 'Preset do orquestrador (Chat Completion Preset)', select('rqo_preset', presets.map((p) => [p, p]), s.presetName, (v) => { s.presetName = v; })),
-        el('div', { class: 'rqo-muted', text: 'O storyteller é o modelo e o preset normais do chat (ex.: GLM + Requiem Storyteller).' }),
-        field('rqo_hist', 'Mensagens que ele lê', number('rqo_hist', 'historyMessages')),
-        field('rqo_max', 'Limite de tokens da resposta do orquestrador (o reasoning conta)', number('rqo_max', 'maxTokens')),
-        field('rqo_fail', 'Se o orquestrador falhar', select('rqo_fail', [['stop', 'Parar e me avisar'], ['last', 'Seguir com o último briefing']], s.onFail, (v) => { s.onFail = v; })),
-        check('rqo_stream', 'stream', 'Mostrar o reasoning ao vivo no painel (streaming)'),
-        check('rqo_auto', 'autoOpen', 'Abrir o painel sozinho enquanto o orquestrador pensa'),
-        check('rqo_reuse', 'reuseOnSwipe', 'No swipe, reaproveitar o briefing (não paga o orquestrador de novo)'),
-        btn('Recarregar listas de profiles e presets', () => { document.getElementById('rqo_settings')?.remove(); addSettings(); }),
+        check('rqo_enabled', 'enabled', 'Enabled'),
+        field('rqo_profile', 'Orchestrator model (Connection Profile)', select('rqo_profile', [['', '— choose —'], ...profiles().map((p) => [p.id, p.name])], s.profileId, (v) => { s.profileId = v; })),
+        field('rqo_preset', 'Orchestrator preset (Chat Completion Preset)', select('rqo_preset', presets.map((p) => [p, p]), s.presetName, (v) => { s.presetName = v; })),
+        el('div', { class: 'rqo-muted', text: 'The storyteller is the normal chat model and preset (e.g. GLM + Requiem Storyteller).' }),
+        field('rqo_hist', 'Messages it reads', number('rqo_hist', 'historyMessages')),
+        field('rqo_max', 'Orchestrator response token limit (reasoning counts)', number('rqo_max', 'maxTokens')),
+        field('rqo_fail', 'If the orchestrator fails', select('rqo_fail', [['stop', 'Stop and tell me'], ['last', 'Go on with the last briefing']], s.onFail, (v) => { s.onFail = v; })),
+        check('rqo_stream', 'stream', 'Show the reasoning live in the panel (streaming)'),
+        check('rqo_auto', 'autoOpen', 'Open the panel automatically while the orchestrator thinks'),
+        check('rqo_reuse', 'reuseOnSwipe', 'On swipe, reuse the briefing (does not pay for the orchestrator again)'),
+        btn('Reload the profile and preset lists', () => { document.getElementById('rqo_settings')?.remove(); addSettings(); }),
     ]);
     host.append(el('div', { id: 'rqo_settings' }, [el('div', { class: 'inline-drawer' }, [
         el('div', { class: 'inline-drawer-toggle inline-drawer-header' }, [el('b', { text: 'Requiem Orchestrator' }), el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' })]),
@@ -756,9 +756,9 @@ function init() {
     buildPanel(); addSendButton(); addWandItems(); addSettings();
     const ev = c.eventTypes ?? c.event_types;
     c.eventSource.on(ev.MESSAGE_RECEIVED, onMessageReceived);
-    c.eventSource.on(ev.CHAT_CHANGED, () => { pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'Estado carregado' : 'Sem briefing ainda'); renderPanel(); });
+    c.eventSource.on(ev.CHAT_CHANGED, () => { pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'State loaded' : 'No briefing yet'); renderPanel(); });
     for (const name of ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED']) if (ev[name]) c.eventSource.on(ev[name], () => renderPanel());
-    if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, () => cancelRun('O SillyTavern parou a geração (botão de stop ou Esc)'));
+    if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, () => cancelRun('SillyTavern stopped the generation (stop button or Esc)'));
     if (ev.GENERATION_ENDED) c.eventSource.on(ev.GENERATION_ENDED, () => inject(''));
     if (ev.APP_READY) c.eventSource.on(ev.APP_READY, () => { document.getElementById('rqo_settings')?.remove(); addSettings(); addSendButton(); addWandItems(); });
     console.log('[Requiem Orchestrator] loaded');
