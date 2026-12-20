@@ -109,7 +109,9 @@ function readAnswer(res, mode) {
     if (!String(res.content || '').trim()) {
         throw new Error(res.reasoning ? 'o modelo gastou o limite de tokens pensando e não escreveu a resposta' : 'o modelo devolveu uma resposta vazia');
     }
-    const out = parseModelJson(res.content); validateOutput(out, mode);
+    const out = parseModelJson(res.content);
+    if (out.__repaired) { delete out.__repaired; live?.events.push({ t: Date.now(), msg: 'O JSON veio malformado e foi consertado automaticamente' }); }
+    validateOutput(out, mode);
     return out;
 }
 

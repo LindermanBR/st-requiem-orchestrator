@@ -238,15 +238,92 @@ export function lastUserIndex(chat) {
 
 // ---------- model output ----------
 
+// Tolerant JSON reader for model output. Accepts what models get wrong: double quotes inside strings,
+// raw line breaks inside strings, missing or trailing commas, and an answer cut off before the end.
+export function repairJson(src) {
+    const t = String(src); let i = 0; let repaired = false;
+    const ws = () => { while (i < t.length && /\s/.test(t[i])) i++; };
+    const peekAfter = (j) => { while (j < t.length && /\s/.test(t[j])) j++; return j; };
+    const keyAhead = (j) => { j = peekAfter(j); if (t[j] !== '"') return false; const m = /^"[^"\n]{0,80}"\s*:/.exec(t.slice(j, j + 120)); return !!m; };
+    const valueAhead = (j) => { j = peekAfter(j); return j < t.length && /["{[\-0-9tfn]/.test(t[j]); };
+
+    function closesString(j, ctx) {         // is the quote at j the real end of the string?
+        const k = peekAfter(j + 1);
+        if (k >= t.length) return true;
+        const c = t[k];
+        if (ctx === 'key') return c === ':';
+        if (c === '}' || c === ']') { const n = peekAfter(k + 1); return n >= t.length || /[,}\]{]/.test(t[n]) || keyAhead(k + 1) || valueAhead(k + 1) && ctx === 'array'; }
+        if (c === ',') return ctx === 'array' ? valueAhead(k + 1) || /[\]}]/.test(t[peekAfter(k + 1)] ?? ']') : keyAhead(k + 1) || /[}\]]/.test(t[peekAfter(k + 1)] ?? '}');
+        if (c === '"') return ctx === 'array' ? true : keyAhead(k);   // missing comma
+        return false;
+    }
+    function string(ctx) {
+        i++; let out = '';
+        while (i < t.length) {
+            const c = t[i];
+            if (c === '\\') {
+                const n = t[i + 1];
+                if (n === 'u' && /^[0-9a-fA-F]{4}$/.test(t.slice(i + 2, i + 6))) { out += String.fromCharCode(parseInt(t.slice(i + 2, i + 6), 16)); i += 6; continue; }
+                const map = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', '"': '"', '\\': '\\', '/': '/' };
+                out += n in map ? map[n] : (n ?? ''); i += 2; continue;
+            }
+            if (c === '"') { if (closesString(i, ctx)) { i++; return out; } repaired = true; out += '"'; i++; continue; }
+            if (c === '\n' || c === '\r' || c === '\t') repaired = true;
+            out += c; i++;
+        }
+        repaired = true; return out;        // cut off inside a string
+    }
+    function value(ctx) {
+        ws();
+        const c = t[i];
+        if (c === '{') {
+            i++; const obj = {};
+            for (;;) {
+                ws();
+                if (i >= t.length) { repaired = true; return obj; }
+                if (t[i] === '}') { i++; return obj; }
+                if (t[i] === ',') { i++; continue; }
+                if (t[i] !== '"') { repaired = true; i++; continue; }
+                const key = string('key'); ws();
+                if (t[i] === ':') i++; else repaired = true;
+                ws();
+                if (i >= t.length) { repaired = true; return obj; }
+                obj[key] = value('object');
+            }
+        }
+        if (c === '[') {
+            i++; const arr = [];
+            for (;;) {
+                ws();
+                if (i >= t.length) { repaired = true; return arr; }
+                if (t[i] === ']') { i++; return arr; }
+                if (t[i] === ',') { i++; continue; }
+                if (t[i] === '}') { repaired = true; i++; continue; }
+                arr.push(value('array'));
+            }
+        }
+        if (c === '"') return string(ctx);
+        const m = /^(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(t.slice(i, i + 40));
+        if (m) { i += m[0].length; return m[0] === 'true' ? true : m[0] === 'false' ? false : m[0] === 'null' ? null : Number(m[0]); }
+        repaired = true;
+        while (i < t.length && !/[,}\]]/.test(t[i])) i++;   // unknown bare token: skip it
+        return null;
+    }
+    const result = value('object');
+    return { value: result, repaired };
+}
+
 export function parseModelJson(text) {
     let t = String(text ?? '').trim();
     t = t.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-    const a = t.indexOf('{'); const b = t.lastIndexOf('}');
-    if (a < 0 || b <= a) throw new Error('O orquestrador não devolveu JSON.');
-    const body = t.slice(a, b + 1);
-    try { return JSON.parse(body); } catch (e) {
-        try { return JSON.parse(body.replace(/,\s*([}\]])/g, '$1')); } catch { throw new Error('JSON inválido do orquestrador: ' + e.message); }
-    }
+    const a = t.indexOf('{');
+    if (a < 0) throw new Error('O orquestrador não devolveu JSON.');
+    const b = t.lastIndexOf('}');
+    if (b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* fall through to the tolerant reader */ } }
+    const { value } = repairJson(t.slice(a));
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) throw new Error('JSON inválido do orquestrador, não deu pra consertar.');
+    value.__repaired = true;
+    return value;
 }
 
 // ---------- prompt for the orchestrator ----------
@@ -294,7 +371,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     if (mode === 'replan') {
         parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
     } else {
-        parts.push(`TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '') + '. Return the JSON object described in your instructions and nothing else.');
+        parts.push(`TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '') + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes.');
     }
     return parts.join('\n\n');
 }

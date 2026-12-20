@@ -36,8 +36,30 @@ assert.equal(C.findSnapshot(mid, mid.length).snap.id, 's54');
 assert.equal(C.findSnapshot(mid, mid.length - 1).snap.id, 's49');
 assert.equal(C.lastUserIndex(chat), 54);
 // parsing
-assert.deepEqual(C.parseModelJson('```json\n{"a":[1,2,],}\n```'), { a: [1, 2] });
+{ const r = C.parseModelJson('```json\n{"a":[1,2,],}\n```'); assert.deepEqual(r.a, [1, 2]); }
 assert.throws(() => C.parseModelJson('no json'));
+// broken JSON from a model is repaired instead of thrown away
+const broken = `{
+ "mode": "scene",
+ "changes": [
+  { "op": "add_tried", "approach": "asking Alec to dance", "result": "Alec said "no, I came for the beer", then sat down", "lesson": "not in public" }
+  { "op": "add_fact", "text": "Jace said "hey", loudly", "known_by": ["Ashley", "Alec"], }
+ ],
+ "plot": { "move": "Ashley admits the bet" "blocking": "he refused" },
+ "briefing": "WHAT Alec DID
+1. Said "I came for the beer".
+2. Sat down.",
+ "scene": { "location": "Alpha House", "present": ["Ashley", "Al`;
+const fixed = C.parseModelJson(broken);
+assert.equal(fixed.__repaired, true);
+assert.equal(fixed.changes.length, 2);
+assert.equal(fixed.changes[0].result, 'Alec said "no, I came for the beer", then sat down');
+assert.equal(fixed.changes[0].lesson, 'not in public');
+assert.equal(fixed.changes[1].text, 'Jace said "hey", loudly'); assert.deepEqual(fixed.changes[1].known_by, ['Ashley', 'Alec']);
+assert.equal(fixed.plot.blocking, 'he refused');
+assert.ok(fixed.briefing.includes('1. Said "I came for the beer".\n2. Sat down.'));
+assert.deepEqual(fixed.scene.present, ['Ashley', 'Al']);
+assert.deepEqual(C.parseModelJson('{"a":"x","b":[1,2,{"c":"d \\" e"}],"e":null}'), { a: 'x', b: [1, 2, { c: 'd " e' }], e: null });
 assert.throws(() => C.validateOutput({ mode: 'scene' }, 'scene'));
 C.validateOutput({ mode: 'ooc_reply', ooc_reply: 'ok' }, 'scene');
 assert.ok(C.buildBriefing(st, { mode: 'ooc_reply', ooc_reply: 'Paused.' }).includes('MODE: OOC REPLY'));
