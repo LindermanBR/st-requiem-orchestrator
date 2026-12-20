@@ -11,6 +11,7 @@ globalThis.jQuery = (fn) => fn();
 const preset = JSON.parse(readFileSync(process.env.REQUIEM_ORCH_PRESET || '../../../requiem/Requiem Orchestrator.json', 'utf8'));
 const handlers = {};
 const calls = [];
+let failStream = false; const liveSeen = [];
 let nextAnswer = null; let popupAnswer = null; const injected = {};
 const chat = [{ name: 'Ashley', is_user: false, mes: 'Greeting.' }];
 const meta = {};
@@ -21,7 +22,7 @@ const C = {
   substituteParams: (t) => t.replaceAll('{{user}}', 'Alec').replaceAll('{{char}}', 'Ashley'),
   getCharacterCardFields: () => ({ description: 'Ashley, cheerleader.', personality: '', scenario: 'College.', persona: 'Alec, nerd.' }),
   getPresetManager: () => ({ getCompletionPresetByName: (n) => (n === 'Requiem Orchestrator' ? preset : undefined), getAllPresets: () => ['Requiem Orchestrator', 'Requiem Storyteller'] }),
-  ConnectionManagerRequestService: { sendRequest: async (id, messages, max) => { calls.push({ id, messages, max }); const a = nextAnswer(calls.length); if (a instanceof Error) throw a; return { content: a, reasoning: 'thought' }; } },
+  ConnectionManagerRequestService: { sendRequest: async (id, messages, max, opts) => { if (opts.stream && failStream) throw new Error('no stream'); calls.push({ id, messages, max, stream: opts.stream }); const a = nextAnswer(calls.length); if (a instanceof Error) throw a; if (!opts.stream) return { content: a, reasoning: 'thought' }; return async function* () { yield { text: '', state: { reasoning: 'thinking' } }; liveSeen.push(document.getElementById('rqo_live_reasoning')?.textContent); yield { text: a, state: { reasoning: 'thinking done' } }; }; } },
   setExtensionPrompt: (k, v, pos, depth) => { injected.value = v; injected.pos = pos; injected.depth = depth; },
   eventSource: { on: (e, f) => { (handlers[e] ||= []).push(f); } },
   eventTypes: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc', MESSAGE_DELETED: 'md', MESSAGE_SWIPED: 'ms', MESSAGE_EDITED: 'me', GENERATION_STOPPED: 'gs', GENERATION_ENDED: 'ge', APP_READY: 'ar' },
@@ -50,6 +51,7 @@ assert.equal(calls.length, 1); assert.equal(calls[0].id, 'p1');
 assert.ok(calls[0].messages[0].content.includes('<orchestrator>') && !calls[0].messages[0].content.includes('{{user}}'));
 assert.ok(calls[0].messages[1].content.includes('first_turn="true"') && calls[0].messages[1].content.includes('[#1] PLAYER (Alec)'));
 assert.equal(chat.length, 3);
+assert.equal(calls[0].stream, true); assert.deepEqual(liveSeen, ['thinking']); assert.equal(chat[1].extra.requiem_orch.reasoning, 'thinking done'); assert.equal(document.getElementById('rqo_live_reasoning'), null);
 assert.ok(calls[0].messages[1].content.includes('<lorebook>') && calls[0].messages[1].content.includes('Greek Row') && calls[0].messages[1].content.includes("Jace: Ashley's ex."));
 assert.ok(chat[1].extra.requiem_orch.briefing.includes('Sat, 01 Nov 2025, 10:51 PM (Day 1)'));
 assert.ok(chat[1].extra.requiem_orch.briefing.includes('- no sofa in this room'));
@@ -61,7 +63,7 @@ await run('swipe');
 assert.equal(calls.length, 1, 'swipe reuses the briefing');
 
 // panel: every tab renders; choose B, deny A with a reason, custom text
-document.getElementById('rqo_button').click();
+assert.ok(!document.getElementById('rqo_panel').classList.contains('rqo-hidden'), 'panel opens by itself while orchestrating');
 for (let i = 0; i < 6; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();
 const click = (text, n = 0) => [...document.querySelectorAll('#rqo_body button')].filter((b) => b.textContent === text)[n].click();
@@ -90,11 +92,12 @@ assert.equal(calls.length, 3);
 assert.ok(calls[2].messages[1].content.includes('<rejected_reply>') && calls[2].messages[1].content.includes('she invented a sofa') && calls[2].messages[1].content.includes('reply 4'));
 assert.equal(chat.length, 5);
 
+failStream = true;   // streaming unsupported -> falls back to a plain request
 // bad JSON once -> one retry; failure twice -> generation stopped
 chat.push({ name: 'Alec', is_user: true, mes: 'ok' });
 nextAnswer = (n) => (n === 4 ? 'sorry, here it is' : answer({}));
 await run('normal');
-assert.equal(calls.length, 5); assert.equal(aborted, false); assert.equal(chat.length, 7);
+assert.equal(calls.length, 5); assert.equal(aborted, false); assert.equal(chat.length, 7); assert.equal(calls[4].stream, false);
 chat.push({ name: 'Alec', is_user: true, mes: 'again' });
 nextAnswer = () => new Error('HTTP 500');
 await run('normal');
