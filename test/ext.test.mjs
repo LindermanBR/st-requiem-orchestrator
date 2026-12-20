@@ -51,7 +51,7 @@ assert.equal(calls.length, 1); assert.equal(calls[0].id, 'p1');
 assert.ok(calls[0].messages[0].content.includes('<orchestrator>') && !calls[0].messages[0].content.includes('{{user}}'));
 assert.ok(calls[0].messages[1].content.includes('first_turn="true"') && calls[0].messages[1].content.includes('[#1] PLAYER (Alec)'));
 assert.equal(chat.length, 3);
-assert.equal(calls[0].stream, true); assert.deepEqual(liveSeen, ['thinking']); assert.equal(chat[1].extra.requiem_orch.reasoning, 'thinking done'); assert.equal(document.getElementById('rqo_live_reasoning'), null);
+assert.equal(calls[0].stream, true); assert.deepEqual(liveSeen, ['thinking']); assert.equal(chat[1].extra.requiem_orch.reasoning, 'thinking done'); assert.equal(document.getElementById('rqo_live_reasoning'), null, 'log tab closes itself on success');
 assert.ok(calls[0].messages[1].content.includes('<lorebook>') && calls[0].messages[1].content.includes('Greek Row') && calls[0].messages[1].content.includes("Jace: Ashley's ex."));
 assert.ok(chat[1].extra.requiem_orch.briefing.includes('Sat, 01 Nov 2025, 10:51 PM (Day 1)'));
 assert.ok(chat[1].extra.requiem_orch.briefing.includes('- no sofa in this room'));
@@ -64,7 +64,7 @@ assert.equal(calls.length, 1, 'swipe reuses the briefing');
 
 // panel: every tab renders; choose B, deny A with a reason, custom text
 assert.ok(!document.getElementById('rqo_panel').classList.contains('rqo-hidden'), 'panel opens by itself while orchestrating');
-for (let i = 0; i < 6; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
+for (let i = 0; i < 7; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();
 const click = (text, n = 0) => [...document.querySelectorAll('#rqo_body button')].filter((b) => b.textContent === text)[n].click();
 click('Escolher', 1); click('Negar', 0);
@@ -102,6 +102,19 @@ chat.push({ name: 'Alec', is_user: true, mes: 'again' });
 nextAnswer = () => new Error('HTTP 500');
 await run('normal');
 assert.equal(aborted, true); assert.ok(toasts.some((t) => t[0] === 'error')); assert.equal(chat.length, 8);
+// the failure stays readable in the Log tab: events, error and what was sent
+assert.equal(document.querySelector('.rqo-tab.rqo-on').textContent, 'Log');
+const logText = document.getElementById('rqo_body').textContent;
+for (const k of ['Falhou: HTTP 500', 'Request enviado', 'Streaming falhou', '[#7] PLAYER (Alec)', '<orchestrator>']) assert.ok(logText.includes(k), 'log has ' + k);
+// empty answer (all tokens spent on reasoning) -> clear message, attempt kept, retry asks for shorter reasoning
+failStream = false;
+nextAnswer = (n) => (n === 7 ? '' : answer({}));
+await run('normal');
+assert.equal(aborted, false); assert.equal(calls.length, 8);
+assert.ok(calls[7].messages[1].content.includes('spent the whole token budget on reasoning'));
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Log').click();
+assert.ok(document.getElementById('rqo_body').textContent.includes('Tentativa 1 descartada: o modelo gastou o limite de tokens pensando'));
+chat.length = 8;
 
 // delete back to message #2: state is the one from #2, nothing later survives
 chat.length = 3;

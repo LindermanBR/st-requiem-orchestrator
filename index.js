@@ -11,7 +11,7 @@ import {
 const EXT = 'requiem_orchestrator';
 const INJECT_KEY = 'REQUIEM_ORCH_BRIEFING';
 const CHOICES_KEY = 'requiem_orch_choices';
-const DEFAULTS = { autoOpen: true, stream: true, enabled: true, profileId: '', presetName: 'Requiem Orchestrator', historyMessages: 30, maxTokens: 6000, onFail: 'stop', reuseOnSwipe: true };
+const DEFAULTS = { autoOpen: true, stream: true, enabled: true, profileId: '', presetName: 'Requiem Orchestrator', historyMessages: 30, maxTokens: 16000, onFail: 'stop', reuseOnSwipe: true };
 
 const ctx = () => globalThis.SillyTavern.getContext();
 let pendingSnap = null;      // snapshot to attach to the reply being generated
@@ -29,6 +29,8 @@ function settings() {
     const all = ctx().extensionSettings;
     if (!all[EXT]) all[EXT] = {};
     for (const [k, v] of Object.entries(DEFAULTS)) if (all[EXT][k] === undefined) all[EXT][k] = v;
+    if (all[EXT].maxTokens === 6000 && !all[EXT].tokensMigrated) { all[EXT].maxTokens = 16000; }   // 0.1/0.2 default was too low for reasoning models
+    all[EXT].tokensMigrated = true;
     return all[EXT];
 }
 const saveSettings = () => ctx().saveSettingsDebounced();
@@ -78,7 +80,7 @@ async function callModel(messages, signal) {
     const s = settings();
     if (!s.profileId) throw new Error('Escolha o Connection Profile do orquestrador em Extensões.');
     if (!c.ConnectionManagerRequestService) throw new Error('Esta versão do SillyTavern não tem o Connection Manager para extensões. Atualize o ST.');
-    const send = (stream) => c.ConnectionManagerRequestService.sendRequest(s.profileId, messages, Number(s.maxTokens) || 6000, { stream, signal, extractData: true, includePreset: true, includeInstruct: false });
+    const send = (stream) => c.ConnectionManagerRequestService.sendRequest(s.profileId, messages, Number(s.maxTokens) || 16000, { stream, signal, extractData: true, includePreset: true, includeInstruct: false });
     const plain = (res) => ({ content: typeof res === 'string' ? res : (res?.content ?? ''), reasoning: typeof res === 'string' ? '' : (res?.reasoning ?? '') });
     if (!s.stream) { liveUpdate({ phase: 'Esperando a resposta inteira (streaming desligado)…' }); return plain(await send(false)); }
 
@@ -103,20 +105,33 @@ async function callModel(messages, signal) {
     }
 }
 
+function readAnswer(res, mode) {
+    if (!String(res.content || '').trim()) {
+        throw new Error(res.reasoning ? 'o modelo gastou o limite de tokens pensando e não escreveu a resposta' : 'o modelo devolveu uma resposta vazia');
+    }
+    const out = parseModelJson(res.content); validateOutput(out, mode);
+    return out;
+}
+
 async function askOrchestrator(payload, mode, signal) {
     const messages = [{ role: 'system', content: systemText() }, { role: 'user', content: payload }];
     let res = await callModel(messages, signal);
+    if (live) Object.assign(live, { reasoning: res.reasoning, text: res.content });
     try {
-        const out = parseModelJson(res.content); validateOutput(out, mode);
-        return { out, reasoning: res.reasoning, raw: res.content };
+        return { out: readAnswer(res, mode), reasoning: res.reasoning, raw: res.content };
     } catch (first) {
-        console.warn('[Requiem Orchestrator] first answer rejected:', first, res.content);
-        liveUpdate({ phase: 'Resposta inválida (' + first.message + '). Pedindo de novo…', reasoning: '', text: '' });
-        messages.push({ role: 'assistant', content: res.content || '(empty)' });
-        messages.push({ role: 'user', content: 'That was not usable: ' + first.message + ' Return the complete JSON object only, with no text before or after it.' });
+        console.warn('[Requiem Orchestrator] first answer rejected:', first, res);
+        if (live) live.attempts.push({ why: first.message, reasoning: res.reasoning, text: res.content });
+        liveUpdate({ phase: 'Resposta descartada (' + first.message + '). Pedindo de novo…', reasoning: '', text: '' });
+        if (String(res.content || '').trim()) {
+            messages.push({ role: 'assistant', content: res.content });
+            messages.push({ role: 'user', content: 'That was not usable: ' + first.message + ' Return the complete JSON object only, with no text before or after it.' });
+        } else {
+            messages[1] = { role: 'user', content: payload + '\n\nIMPORTANT: your last attempt spent the whole token budget on reasoning and wrote no answer. Reason in under 300 words, then write the JSON object.' };
+        }
         res = await callModel(messages, signal);
-        const out = parseModelJson(res.content); validateOutput(out, mode);
-        return { out, reasoning: res.reasoning, raw: res.content };
+        if (live) Object.assign(live, { reasoning: res.reasoning, text: res.content });
+        return { out: readAnswer(res, mode), reasoning: res.reasoning, raw: res.content };
     }
 }
 
@@ -158,10 +173,13 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         };
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         setStatus('ok', 'Briefing ok');
+        liveStop('');
         return snap;
+    } catch (err) {
+        liveStop(userAborted ? 'Cancelado por você.' : (err?.message || String(err)));
+        throw err;
     } finally {
         running = null;
-        liveStop();
         if (toast) globalThis.toastr?.clear?.(toast);
     }
 }
@@ -301,21 +319,22 @@ async function cmdReplan() {
     running = new AbortController(); userAborted = false;
     const toast = notify('info', 'Refazendo os paths…', { timeOut: 0, extendedTimeOut: 0 });
     try {
-        liveStart('');
         const transcript = buildTranscript(c.chat, c.chat.length - 1, Number(settings().historyMessages) || 30);
         const lorebook = await lorebookText(c.chat, c.chat.length - 1, 0);
         const payload = buildUserPayload({ lorebook, card: cardData(), state: cur.snap.state, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: 'replan' });
+        liveStart(payload, 'Refazer paths');
         const { out } = await askOrchestrator(payload, 'replan', running.signal);
         const { state } = applyOutput(cur.snap.state, { plot: out.plot }, cur.snap.turn);
         cur.snap.state.plot = state.plot;
         delete c.chatMetadata[CHOICES_KEY];
         await c.saveChat?.(); c.saveMetadata?.();
+        liveStop('');
     } catch (err) {
         console.error('[Requiem Orchestrator]', err);
-        notify('error', 'Não deu pra refazer os paths: ' + (err?.message || err));
+        liveStop(userAborted ? 'Cancelado por você.' : (err?.message || String(err)));
+        if (!userAborted) notify('error', 'Não deu pra refazer os paths: ' + (err?.message || err));
     } finally {
         running = null;
-        liveStop();
         if (toast) globalThis.toastr?.clear?.(toast);
         renderPanel();
     }
@@ -349,43 +368,93 @@ function setStatus(kind, text) {
 
 function cancelRun() { if (running) { userAborted = true; running.abort(); } }
 
-function liveStart(payload) {
+const runs = [];              // finished runs of this session, newest first (the log)
+const clock = (t) => new Date(t).toLocaleTimeString();
+
+function liveStart(payload, kind = 'Turno') {
     const prof = profiles().find((x) => x.id === settings().profileId);
-    live = { start: Date.now(), phase: 'Montando o request…', reasoning: '', text: '', info: `${prof?.name || 'sem profile'} · prompt com ~${Math.round((systemText().length + String(payload).length) / 4)} tokens` };
+    const system = systemText();
+    live = { kind, start: Date.now(), end: 0, done: false, error: '', phase: '', reasoning: '', text: '', attempts: [], events: [], system, payload: String(payload),
+        backTo: activeTab === 'live' ? 'estado' : activeTab,
+        info: `${prof?.name || 'sem profile'} · preset ${settings().presetName} · prompt com ~${Math.round((system.length + String(payload).length) / 4)} tokens · limite de resposta ${settings().maxTokens} tokens · streaming ${settings().stream ? 'ligado' : 'desligado'}` };
+    runs.unshift(live); runs.length = Math.min(runs.length, 10);
+    liveUpdate({ phase: 'Montando o request…' });
     clearInterval(liveTimer);
     liveTimer = setInterval(liveTick, 1000);
-    if (settings().autoOpen) document.getElementById('rqo_panel')?.classList.remove('rqo-hidden');
+    if (settings().autoOpen) { document.getElementById('rqo_panel')?.classList.remove('rqo-hidden'); activeTab = 'live'; }
     renderPanel();
 }
 
-function liveStop() { clearInterval(liveTimer); liveTimer = null; live = null; renderPanel(); }
+/** Ends the run but keeps its record: the log tab always shows what was sent, what came back and why it failed. */
+function liveStop(error) {
+    clearInterval(liveTimer); liveTimer = null;
+    if (!live || live.done) return;
+    liveUpdate({ phase: error ? 'Falhou: ' + error : 'Terminou com sucesso' });
+    live.done = true; live.end = Date.now(); live.error = error || '';
+    if (!error && activeTab === 'live') activeTab = live.backTo;
+    renderPanel();
+}
 
-function liveUpdate(patch) { if (!live) return; Object.assign(live, patch); liveTick(); }
+function liveUpdate(patch) {
+    if (!live || live.done) return;
+    if (patch.phase && patch.phase !== live.phase) live.events.push({ t: Date.now(), msg: patch.phase });
+    Object.assign(live, patch);
+    liveTick();
+}
 
 function liveTick() {
     if (!live) return;
-    const secs = Math.round((Date.now() - live.start) / 1000);
-    setStatus('busy', `Orquestrando… ${secs}s`);
+    const secs = Math.round(((live.done ? live.end : Date.now()) - live.start) / 1000);
+    if (!live.done) setStatus('busy', `Orquestrando… ${secs}s`);
     const set = (id, text) => { const n = document.getElementById(id); if (n && n.textContent !== text) { const stick = n.scrollHeight - n.scrollTop - n.clientHeight < 40; n.textContent = text; if (stick) n.scrollTop = n.scrollHeight; } };
     set('rqo_live_phase', `${live.phase} (${secs}s)`);
-    set('rqo_live_reasoning', live.reasoning || '(o modelo ainda não mandou reasoning)');
-    set('rqo_live_text', live.text || '(nada ainda)');
+    set('rqo_live_events', eventsText(live));
+    set('rqo_live_reasoning', live.reasoning || '(o modelo não mandou reasoning)');
+    set('rqo_live_text', live.text || '(nada)');
+}
+
+const eventsText = (r) => r.events.map((e) => `${clock(e.t)}  ${e.msg}`).join('\n');
+
+function runText(r) {
+    const secs = Math.round(((r.done ? r.end : Date.now()) - r.start) / 1000);
+    return [`=== Requiem Orchestrator · ${r.kind} · ${new Date(r.start).toLocaleString()} · ${secs}s ===`, r.info, r.error ? 'ERRO: ' + r.error : 'OK', '', '--- EVENTOS ---', eventsText(r),
+        ...r.attempts.flatMap((a, i) => ['', `--- TENTATIVA ${i + 1} DESCARTADA: ${a.why} ---`, 'REASONING:', a.reasoning || '(vazio)', 'RESPOSTA:', a.text || '(vazia)']),
+        '', '--- REASONING (última chamada) ---', r.reasoning || '(vazio)', '', '--- RESPOSTA (última chamada) ---', r.text || '(vazia)', '', '--- DADOS ENVIADOS ---', r.payload].join('\n');
+}
+
+async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); notify('success', 'Log copiado.'); }
+    catch { ctx().callGenericPopup(el('textarea', { class: 'text_pole rqo-ta', rows: '20', text }), ctx().POPUP_TYPE.TEXT, '', { wide: true, large: true }); }
 }
 
 function liveView() {
+    if (!runs.length) return [el('div', { class: 'rqo-muted', text: 'Nenhuma chamada ao orquestrador nesta sessão ainda. Quando ele rodar, o reasoning aparece aqui ao vivo, e o registro de cada chamada fica guardado (até recarregar a página).' })];
+    const r = runs[0];
+    const pre = (text, cls = '') => el('pre', { class: 'rqo-pre rqo-live ' + cls, text });
+    const older = runs.slice(1).map((o) => el('details', { class: 'rqo-card' }, [
+        el('summary', { text: `${clock(o.start)} · ${o.kind} · ${o.error ? 'falhou: ' + o.error : 'ok'}` }),
+        btn('Copiar este log', () => copyText(runText(o)), 'rqo-small'), pre(runText(o)),
+    ]));
     return [
-        el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: 'rqo-accent', text: live.phase }), btn('Cancelar', cancelRun, 'rqo-small')]),
-        el('div', { class: 'rqo-muted', text: live.info }),
-        el('b', { text: 'Reasoning ao vivo' }),
+        el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copiar o log', () => copyText(runText(r)), 'rqo-small') : btn('Cancelar', cancelRun, 'rqo-small')]),
+        el('div', { class: 'rqo-muted', text: `${r.kind} · ${r.info}` }),
+        el('b', { text: 'Eventos' }),
+        el('pre', { id: 'rqo_live_events', class: 'rqo-pre rqo-live rqo-live-small', text: '' }),
+        ...r.attempts.map((a, i) => el('details', { class: 'rqo-card' }, [el('summary', { text: `Tentativa ${i + 1} descartada: ${a.why}` }), pre('REASONING\n' + (a.reasoning || '(vazio)') + '\n\nRESPOSTA\n' + (a.text || '(vazia)'))])),
+        el('b', { text: r.done ? 'Reasoning da última chamada' : 'Reasoning ao vivo' }),
         el('pre', { id: 'rqo_live_reasoning', class: 'rqo-pre rqo-live', text: '' }),
-        el('b', { text: 'Resposta (JSON) chegando' }),
+        el('b', { text: r.done ? 'Resposta do modelo' : 'Resposta (JSON) chegando' }),
         el('pre', { id: 'rqo_live_text', class: 'rqo-pre rqo-live rqo-live-small', text: '' }),
+        el('details', { class: 'rqo-card' }, [el('summary', { text: 'Dados enviados ao orquestrador (card, estado, mensagens)' }), pre(r.payload)]),
+        el('details', { class: 'rqo-card' }, [el('summary', { text: 'Instruções enviadas (preset do orquestrador)' }), pre(r.system)]),
+        older.length ? el('b', { text: 'Chamadas anteriores' }) : null,
+        ...older,
     ];
 }
 
 // ---------------------------------------------------------------- panel
 
-const TABS = [['estado', 'Estado'], ['fatos', 'Fatos'], ['plot', 'Plot'], ['tent', 'Tentativas'], ['regras', 'Diretivas'], ['brief', 'Briefing']];
+const TABS = [['estado', 'Estado'], ['fatos', 'Fatos'], ['plot', 'Plot'], ['tent', 'Tentativas'], ['regras', 'Diretivas'], ['brief', 'Briefing'], ['live', 'Log']];
 
 function buildPanel() {
     if (document.getElementById('rqo_panel')) return;
@@ -421,8 +490,8 @@ function renderPanel() {
     tabs.replaceChildren(...TABS.map(([id, name]) => el('button', { class: 'rqo-tab' + (id === activeTab ? ' rqo-on' : ''), type: 'button', role: 'tab', 'aria-selected': String(id === activeTab), text: name, onclick: () => { activeTab = id; renderPanel(); } })));
 
     const body = document.getElementById('rqo_body');
-    if (live) {
-        if (!document.getElementById('rqo_live_phase')) body.replaceChildren(...liveView());
+    if (activeTab === 'live') {
+        body.replaceChildren(...liveView().filter(Boolean));
         liveTick();
         return;
     }
@@ -586,7 +655,7 @@ function addSettings() {
         field('rqo_preset', 'Preset do orquestrador (Chat Completion Preset)', select('rqo_preset', presets.map((p) => [p, p]), s.presetName, (v) => { s.presetName = v; })),
         el('div', { class: 'rqo-muted', text: 'O storyteller é o modelo e o preset normais do chat (ex.: GLM + Requiem Storyteller).' }),
         field('rqo_hist', 'Mensagens que ele lê', number('rqo_hist', 'historyMessages')),
-        field('rqo_max', 'Limite de tokens da resposta do orquestrador', number('rqo_max', 'maxTokens')),
+        field('rqo_max', 'Limite de tokens da resposta do orquestrador (o reasoning conta)', number('rqo_max', 'maxTokens')),
         field('rqo_fail', 'Se o orquestrador falhar', select('rqo_fail', [['stop', 'Parar e me avisar'], ['last', 'Seguir com o último briefing']], s.onFail, (v) => { s.onFail = v; })),
         check('rqo_stream', 'stream', 'Mostrar o reasoning ao vivo no painel (streaming)'),
         check('rqo_auto', 'autoOpen', 'Abrir o painel sozinho enquanto o orquestrador pensa'),
