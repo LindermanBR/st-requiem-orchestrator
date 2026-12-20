@@ -22,6 +22,7 @@ let running = null;          // AbortController of the orchestrator call in flig
 let userAborted = false;     // the player stopped the orchestrator call
 let live = null;             // { start, phase, reasoning, text, info } while a call is in flight
 let liveTimer = null;
+let livePaint = null;        // pending throttled repaint of the live view
 let activeTab = 'estado';
 let lastStatus = { kind: 'idle', text: 'Sem briefing ainda' };
 
@@ -428,15 +429,19 @@ function liveStop(error) {
 
 function liveUpdate(patch) {
     if (!live || live.done) return;
-    if (patch.phase && patch.phase !== live.phase) live.events.push({ t: Date.now(), msg: patch.phase });
+    const phaseChanged = !!patch.phase && patch.phase !== live.phase;
+    if (phaseChanged) live.events.push({ t: Date.now(), msg: patch.phase });
     Object.assign(live, patch);
-    liveTick();
+    // a stream sends dozens of chunks per second: repaint at most ~3 times per second so the page stays smooth
+    if (phaseChanged) { clearTimeout(livePaint); livePaint = null; liveTick(); return; }
+    if (!livePaint) livePaint = setTimeout(() => { livePaint = null; liveTick(); }, 350);
 }
 
 function liveTick() {
     if (!live) return;
     const secs = Math.round(((live.done ? live.end : Date.now()) - live.start) / 1000);
     if (!live.done) setStatus('busy', `Orquestrando… ${secs}s`);
+    if (activeTab !== 'live' || document.getElementById('rqo_panel')?.classList.contains('rqo-hidden')) return;
     const set = (id, text) => { const n = document.getElementById(id); if (n && n.textContent !== text) { const stick = n.scrollHeight - n.scrollTop - n.clientHeight < 40; n.textContent = text; if (stick) n.scrollTop = n.scrollHeight; } };
     set('rqo_live_phase', `${live.phase} (${secs}s)`);
     set('rqo_live_events', eventsText(live));
