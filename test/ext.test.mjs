@@ -171,5 +171,16 @@ assert.ok(!chat[8].extra.requiem_orch_void && !chat[9].extra.requiem_orch_void);
 assert.deepEqual(core.map((m) => m.mes), ['Greeting.', chat[1].mes, chat[2].mes, 'I pull her closer.', 'reply 8', 'I laugh. ((more dialogue please))']);
 assert.deepEqual(snapOf(9).pre, { scene: snapOf(7).state.scene, time: snapOf(7).state.time });
 
+// full chat log: one file with every turn, built from the snapshots in the messages
+let dl = null;
+window.URL.createObjectURL = (b) => { dl = b; return 'blob:x'; }; window.URL.revokeObjectURL = () => {};
+globalThis.URL.createObjectURL = window.URL.createObjectURL; globalThis.URL.revokeObjectURL = window.URL.revokeObjectURL;
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Log').click();
+[...document.querySelectorAll('#rqo_body .menu_button')].find((b) => b.textContent === 'Download the full chat log').click();
+assert.ok(dl, 'a file was offered for download');
+const full = await dl.text();
+for (const k of ['TURN 1', '--- PLAYER MESSAGE ---', '--- REASONING ---', '--- ANSWER (JSON) ---', '--- FINAL BRIEFING ---', '--- STORYTELLER REPLY', 'STATE AFTER THE LAST TURN', 'I pull her closer.', ' · VOID']) assert.ok(full.includes(k), 'full log has ' + k);
+assert.match(full, /TURN \d+ · player message #9 · \d+s · [\d.]+t/);
+
 console.log('extension tests ok;', calls.length, 'orchestrator calls');
 assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \| \d+s \| [\d.]+t$/);

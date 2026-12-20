@@ -223,6 +223,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
+        if (live) snap.stats = { secs: Math.round((live.end - live.start) / 1000), out: outTokens(live), attempts: live.attempts.length + 1 };
         setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : 'Briefing ok');
         return snap;
     } catch (err) {
@@ -505,8 +506,49 @@ async function copyText(text) {
     catch { ctx().callGenericPopup(el('textarea', { class: 'text_pole rqo-ta', rows: '20', text }), ctx().POPUP_TYPE.TEXT, '', { wide: true, large: true }); }
 }
 
+/** Every orchestrated turn of this chat in one text: read from the snapshots saved in the messages, so it survives a reload. */
+function chatLogText() {
+    const c = ctx(); const chat = c.chat || [];
+    const out = [`=== Requiem Orchestrator · full chat log · ${c.name2 || ''} · exported ${new Date().toLocaleString()} ===`];
+    let last = null; let turns = 0;
+    chat.forEach((m, i) => {
+        const snap = m?.extra?.[SNAP_KEY];
+        if (!m?.is_user || !snap) return;
+        turns++; last = snap;
+        let r = -1; for (let j = i + 1; j < chat.length; j++) { if (chat[j].is_user) break; if (!chat[j].is_system) { r = j; break; } }
+        const st = snap.stats;
+        out.push('', '', `################ TURN ${turns} · player message #${i}` + (m.extra?.[VOID_KEY] ? ' · VOID' : '') + (st ? ` · ${st.secs}s · ${st.out}t` + (st.attempts > 1 ? ` · ${st.attempts} calls` : '') : '') + ` · ${new Date(snap.at).toLocaleString()} ################`,
+            '', '--- PLAYER MESSAGE ---', String(m.mes ?? ''),
+            '', '--- EVALUATION OF THE PREVIOUS REPLY ---', JSON.stringify(snap.evaluation ?? null),
+            '', '--- REASONING ---', snap.reasoning || '(none saved)',
+            '', '--- ANSWER (JSON) ---', snap.raw || '(none saved)',
+            '', '--- STATE CHANGE WARNINGS ---', (snap.log || []).join('\n') || '(none)',
+            '', '--- FINAL BRIEFING ---', snap.briefing || '(none)',
+            '', `--- STORYTELLER REPLY${r >= 0 ? ' #' + r + (chat[r].extra?.[VOID_KEY] ? ' · VOID' : '') : ''} ---`, r >= 0 ? String(chat[r].mes ?? '') : '(no reply in the chat)');
+    });
+    if (!turns) return '';
+    out.push('', '', '################ STATE AFTER THE LAST TURN ################', JSON.stringify(last.state, null, 1));
+    const failed = runs.filter((x) => x.done && x.error);
+    if (failed.length) { out.push('', '', '################ FAILED CALLS OF THIS SESSION ################'); for (const f of failed) out.push('', runText(f)); }
+    return out.join('\n');
+}
+
+function downloadText(name, text) {
+    const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function exportChatLog() {
+    const text = chatLogText();
+    if (!text) { notify('info', 'This chat has no orchestrated turn to export yet.'); return; }
+    const safe = String(ctx().name2 || 'chat').replace(/[^\w-]+/g, '_');
+    downloadText(`requiem-orchestrator-${safe}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`, text);
+}
+
 function liveView() {
-    if (!runs.length) return [el('div', { class: 'rqo-muted', text: 'No orchestrator call in this session yet. When it runs, the reasoning shows here live, and the record of each call is kept (until the page reloads).' })];
+    const exportRow = el('div', { class: 'rqo-between' }, [el('span', { class: 'rqo-muted', text: 'Every turn of this chat in one file: player message, reasoning, answer, briefing and reply.' }), btn('Download the full chat log', exportChatLog, 'rqo-small')]);
+    if (!runs.length) return [exportRow, el('div', { class: 'rqo-muted', text: 'No orchestrator call in this session yet. When it runs, the reasoning shows here live, and the record of each call is kept (until the page reloads).' })];
     const r = runs[0];
     const pre = (text, cls = '') => el('pre', { class: 'rqo-pre rqo-live ' + cls, text });
     const older = runs.slice(1).map((o) => el('details', { class: 'rqo-card' }, [
@@ -514,6 +556,7 @@ function liveView() {
         btn('Copy this log', () => copyText(runText(o)), 'rqo-small'), pre(runText(o)),
     ]));
     return [
+        exportRow,
         el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copy the log', () => copyText(runText(r)), 'rqo-small') : btn('Cancel', () => cancelRun(), 'rqo-small')]),
         el('div', { class: 'rqo-muted', text: `${r.kind} · ${r.info}` }),
         r.usage ? el('div', { class: 'rqo-muted', text: r.usage }) : null,
