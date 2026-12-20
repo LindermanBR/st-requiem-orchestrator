@@ -200,6 +200,7 @@ export function applyOutput(prev, out, turn) {
         }
         const ids = state.plot.paths.map((x) => x.id);
         state.plot.suggested = list(p.suggested).map((x) => str(x, 2).toUpperCase()).filter((x) => ids.includes(x));
+        if (!state.plot.suggested.length && ids.length) state.plot.suggested = [ids[0]];   // there is always a pick for the player to review
         if (p.reason != null) state.plot.reason = str(p.reason, 300);
     }
 

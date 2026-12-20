@@ -204,8 +204,9 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
             state, briefing: buildBriefing(state, out), evaluation: out.evaluation ?? null, reasoning, raw, log,
         };
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
-        setStatus('ok', 'Briefing ok');
+        if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
+        setStatus('ok', 'Briefing ok');
         return snap;
     } catch (err) {
         liveStop(userAborted ? 'Cancelado por você.' : (err?.message || String(err)));
@@ -422,7 +423,9 @@ function liveStop(error) {
     clearInterval(liveTimer); liveTimer = null;
     if (!live || live.done) return;
     liveUpdate({ phase: error ? 'Falhou: ' + error : 'Terminou com sucesso' });
+    clearTimeout(livePaint); livePaint = null;
     live.done = true; live.end = Date.now(); live.error = error || '';
+    live.usage = usageText(live);
     if (!error && activeTab === 'live') activeTab = live.backTo;
     renderPanel();
 }
@@ -449,13 +452,24 @@ function liveTick() {
     set('rqo_live_text', live.text || '(nada)');
 }
 
+/** The ST request service returns only text, not the provider's usage numbers: this is a character-based estimate. */
+function usageText(r) {
+    const tk = (x) => Math.round(String(x || '').length / 4);
+    const calls = r.attempts.length + 1;
+    const input = tk(r.system) + tk(r.payload);
+    const think = tk(r.reasoning) + r.attempts.reduce((n, a) => n + tk(a.reasoning), 0);
+    const answer = tk(r.text) + r.attempts.reduce((n, a) => n + tk(a.text), 0);
+    return `Consumo estimado: entrada ~${input * calls} · reasoning ~${think} · resposta ~${answer} · total ~${input * calls + think + answer} tokens` + (calls > 1 ? ` (${calls} chamadas)` : '') + '. Estimativa por tamanho do texto: o ST não devolve o número real nesta chamada.';
+}
+
 const eventsText = (r) => r.events.map((e) => `${clock(e.t)}  ${e.msg}`).join('\n');
 
 function runText(r) {
     const secs = Math.round(((r.done ? r.end : Date.now()) - r.start) / 1000);
-    return [`=== Requiem Orchestrator · ${r.kind} · ${new Date(r.start).toLocaleString()} · ${secs}s ===`, r.info, r.error ? 'ERRO: ' + r.error : 'OK', '', '--- EVENTOS ---', eventsText(r),
+    return [`=== Requiem Orchestrator · ${r.kind} · ${new Date(r.start).toLocaleString()} · ${secs}s ===`, r.info, r.usage || '', r.error ? 'ERRO: ' + r.error : 'OK', '', '--- EVENTOS ---', eventsText(r),
         ...r.attempts.flatMap((a, i) => ['', `--- TENTATIVA ${i + 1} DESCARTADA: ${a.why} ---`, 'REASONING:', a.reasoning || '(vazio)', 'RESPOSTA:', a.text || '(vazia)']),
-        '', '--- REASONING (última chamada) ---', r.reasoning || '(vazio)', '', '--- RESPOSTA (última chamada) ---', r.text || '(vazia)', '', '--- DADOS ENVIADOS ---', r.payload].join('\n');
+        '', '--- REASONING (última chamada) ---', r.reasoning || '(vazio)', '', '--- RESPOSTA (última chamada) ---', r.text || '(vazia)', ...(r.snap ? ['', '--- BRIEFING FINAL (o que o storyteller recebeu) ---', r.snap.briefing || '(vazio)', '', '--- ESTADO DEPOIS DO TURNO (abas Estado, Fatos, Plot, Tentativas, Diretivas) ---', JSON.stringify(r.snap.state, null, 1)] : []),
+        '', '--- DADOS ENVIADOS ---', r.payload].join('\n');
 }
 
 async function copyText(text) {
@@ -474,6 +488,7 @@ function liveView() {
     return [
         el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copiar o log', () => copyText(runText(r)), 'rqo-small') : btn('Cancelar', () => cancelRun(), 'rqo-small')]),
         el('div', { class: 'rqo-muted', text: `${r.kind} · ${r.info}` }),
+        r.usage ? el('div', { class: 'rqo-muted', text: r.usage }) : null,
         el('b', { text: 'Eventos' }),
         el('pre', { id: 'rqo_live_events', class: 'rqo-pre rqo-live rqo-live-small', text: '' }),
         ...r.attempts.map((a, i) => el('details', { class: 'rqo-card' }, [el('summary', { text: `Tentativa ${i + 1} descartada: ${a.why}` }), pre('REASONING\n' + (a.reasoning || '(vazio)') + '\n\nRESPOSTA\n' + (a.text || '(vazia)'))])),
@@ -574,8 +589,9 @@ function tabPlot(st) {
     const paths = st.plot.paths.map((p) => {
         const sel = ch.sel.includes(p.id); const neg = Object.hasOwn(ch.neg, p.id);
         const sug = st.plot.suggested.includes(p.id);
+        const overridden = ch.sel.length > 0 || (!!ch.custom.trim());
         const kids = [
-            el('div', { class: 'rqo-between' }, [el('b', { text: `Path ${p.id} · ${p.title}` }), el('span', { class: 'rqo-tag', text: sel ? 'ESCOLHIDO' : neg ? 'NEGADO' : sug ? 'sugestão da IA' : '' })]),
+            el('div', { class: 'rqo-between' }, [el('b', { text: `Path ${p.id} · ${p.title}` }), el('span', { class: 'rqo-tag ' + (sel ? 'rqo-tag-sel' : neg ? 'rqo-tag-den' : sug && !overridden ? 'rqo-tag-sug' : ''), text: sel ? '✔ ESCOLHIDO POR VOCÊ' : neg ? '✖ NEGADO' : sug ? (overridden ? 'era a escolha do orquestrador' : '★ ESCOLHA DO ORQUESTRADOR') : '' })]),
             el('div', { text: p.text }),
             el('div', { class: 'rqo-muted', text: p.verdict }),
             el('div', { class: 'rqo-row' }, [
@@ -588,7 +604,7 @@ function tabPlot(st) {
             ta.value = ch.neg[p.id] || '';
             kids.push(ta, el('div', { class: 'rqo-muted', text: 'O motivo vai pro orquestrador: pode virar fato, diretiva ou lição em Tentativas.' }));
         }
-        return card(kids, sel ? 'rqo-sel' : neg ? 'rqo-den' : '');
+        return card(kids, sel ? 'rqo-sel' : neg ? 'rqo-den' : sug && !overridden ? 'rqo-sug' : '');
     });
     const custom = el('textarea', { id: 'rqo_custom', class: 'text_pole rqo-ta', placeholder: 'Escreva o que você quer que aconteça.', oninput: (e) => { ch.custom = e.target.value; saveChoices(); const s = document.getElementById('rqo_plan'); if (s) s.textContent = planSummary(ch); } });
     custom.value = ch.custom || '';
@@ -607,7 +623,7 @@ function tabPlot(st) {
 
 function planSummary(ch) {
     const neg = Object.keys(ch.neg);
-    let t = ch.sel.length ? 'seguir ' + ch.sel.join(' + ') + (ch.custom.trim() ? ', complementado pelo seu custom' : '') : (ch.custom.trim() ? 'só o seu path custom, os da IA são ignorados' : 'nada escolhido: a IA usa a sugestão dela, fora os negados');
+    let t = ch.sel.length ? 'seguir ' + ch.sel.join(' + ') + (ch.custom.trim() ? ', complementado pelo seu custom' : '') : (ch.custom.trim() ? 'só o seu path custom, os da IA são ignorados' : 'nada escolhido por você: vale a escolha do orquestrador (marcada com ★), fora os negados');
     if (neg.length) t += '. Negado: ' + neg.join(', ') + ' (não volta a ser sugerido nesta cena)';
     return t + '.';
 }
