@@ -74,3 +74,10 @@ const preset = JSON.parse(readFileSync(process.env.REQUIEM_ORCH_PRESET || '../..
 const sys = C.presetSystemText(preset);
 assert.ok(sys.includes('<orchestrator>') && sys.includes('<output_format>') && sys.includes('Speed: Steady') && !sys.includes('Slow Burn.') );
 console.log('core tests ok; system prompt chars:', sys.length);
+// vetoes carry a scope; the model drops a scene veto when the story leaves that situation
+{
+  const a = C.applyOutput(C.emptyState(), { scene: { location: 'Party - corner' }, changes: [{ op: 'add_veto', text: 'no coat the scene has not shown' }, { op: 'add_veto', text: 'no third-party interruptions', scope: 'story' }] }, 1).state;
+  assert.deepEqual(a.vetoes.map((v) => [v.scope, v.where]), [['scene', 'Party - corner'], ['story', undefined]]);
+  const b = C.applyOutput(a, { scene: { location: 'Street' }, changes: [{ op: 'remove_veto', text: 'No coat the scene has not shown' }] }, 2).state;
+  assert.deepEqual(b.vetoes.map((v) => v.text), ['no third-party interruptions']);
+}

@@ -156,7 +156,14 @@ export function applyOutput(prev, out, turn) {
             }
             case 'add_veto': {
                 const text = str(c.text, 300);
-                if (text && !state.vetoes.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.vetoes.push({ text, turn });
+                // scope "scene": a correction about the situation it came from, dropped when the story leaves it. "story": never, until the player lifts it.
+                const scope = c.scope === 'story' ? 'story' : 'scene';
+                if (text && !state.vetoes.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.vetoes.push({ text, turn, scope, ...(scope === 'scene' ? { where: str(state.scene.location, 200) } : {}) });
+                break;
+            }
+            case 'remove_veto': {
+                const t = str(c.text, 300).toLowerCase();
+                state.vetoes = state.vetoes.filter((d) => d.text.toLowerCase() !== t);
                 break;
             }
             case 'set_goal': {

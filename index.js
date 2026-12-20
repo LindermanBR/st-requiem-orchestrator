@@ -674,11 +674,11 @@ function tabTent(st) {
 function tabRegras(st) {
     const block = (title, key, hint) => [
         el('b', { text: title }),
-        ...(st[key].length ? st[key].map((d, i) => card([el('div', { class: 'rqo-between' }, [el('span', { text: d.text }), btn('Apagar', () => mutate((s) => { s[key].splice(i, 1); }), 'rqo-small')])])) : [el('div', { class: 'rqo-muted', text: 'nenhum' })]),
-        btn('Adicionar', async () => { const t = await ask(hint); if (t) mutate((s) => { s[key].push({ text: t, turn: -1 }); }); }),
+        ...(st[key].length ? st[key].map((d, i) => card([el('div', { class: 'rqo-between' }, [el('span', { text: d.text + (key === 'vetoes' ? (d.scope === 'scene' ? ' · só nesta cena' + (d.where ? ' (' + d.where + ')' : '') : ' · sempre') : '') }), btn('Apagar', () => mutate((s) => { s[key].splice(i, 1); }), 'rqo-small')])])) : [el('div', { class: 'rqo-muted', text: 'nenhum' })]),
+        btn('Adicionar', async () => { const t = await ask(hint); if (t) mutate((s) => { s[key].push(key === 'vetoes' ? { text: t, turn: -1, scope: 'story' } : { text: t, turn: -1 }); }); }),
     ];
     return [
-        el('div', { class: 'rqo-muted', text: 'Valem em todo turno. Vêm dos seus OOCs e das respostas que você invalidou.' }),
+        el('div', { class: 'rqo-muted', text: 'Vêm dos seus OOCs e das respostas que você invalidou. Veto "só nesta cena" sai sozinho quando a história deixa aquela situação; veto "sempre" fica até você apagar.' }),
         ...block('Diretivas (o que você quer)', 'directives', 'Nova diretiva'),
         ...block('Vetos (o que não pode aparecer)', 'vetoes', 'Novo veto'),
     ];
