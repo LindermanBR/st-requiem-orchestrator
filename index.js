@@ -199,7 +199,6 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
 
     running = new AbortController(); userAborted = false;
-    const toast = notify('info', 'Orquestrador lendo a cena…', { timeOut: 0, extendedTimeOut: 0 });
     setStatus('busy', 'Orquestrando…');
     liveStart(payload);
     try {
@@ -231,7 +230,6 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         throw err;
     } finally {
         running = null;
-        if (toast) globalThis.toastr?.clear?.(toast);
     }
 }
 
