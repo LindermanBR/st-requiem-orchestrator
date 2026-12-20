@@ -126,4 +126,49 @@ assert.ok(!document.getElementById('rqo_body').textContent.includes('ask to danc
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Fatos').click();
 click('Apagar', 0); await new Promise((r) => setTimeout(r, 10));
 assert.equal(chat[2].extra.requiem_orch.state.facts.length, 0);
+
+// ---- OOC rejection chain: the rejected reply is void, the scene and the clock go back to what was accepted
+async function runCore(type = 'normal') {
+  const core = chat.map((m) => ({ ...m }));
+  aborted = false; await globalThis.requiemOrchestratorInterceptor(core, 1000, (v) => { aborted = v; }, type);
+  chat.push({ name: 'Ashley', is_user: false, mes: 'reply ' + chat.length }); handlers.mr.forEach((f) => f(chat.length - 1)); handlers.ge.forEach((f) => f());
+  return core;
+}
+const snapOf = (i) => chat[i].extra.requiem_orch;
+const accepted = { scene: JSON.parse(JSON.stringify(snapOf(2).state.scene)), time: snapOf(2).state.time };
+chat.push({ name: 'Alec', is_user: true, mes: 'I pull her closer.' });                                  // #3
+nextAnswer = () => answer({ time: { advance_minutes: 3 }, scene: { location: 'Alpha House - Floor', present: ['Ashley', 'Alec'], physics: 'Ashley sits on the floor.' } });
+await runCore();                                                                                          // #4
+assert.equal(snapOf(4).state.scene.location, 'Alpha House - Floor');
+assert.deepEqual(snapOf(4).pre, accepted);
+chat.push({ name: 'Alec', is_user: true, mes: '((she was on his lap, the floor is invalid))' });          // #5
+let before = calls.length;
+nextAnswer = () => answer({ evaluation: { last_reply: 'rejected', reason: 'floor' }, time: { advance_minutes: 0 }, scene: { present: ['Ashley', 'Alec'] }, changes: [{ op: 'add_veto', text: 'Ashley never moves to the floor' }] });
+let core = await runCore();                                                                               // #6
+let sent = calls[before].messages[1].content;
+for (const k of ['<if_rejected>', 'the new reply answers [#3]', 'PLACE: ' + accepted.scene.location]) assert.ok(sent.includes(k), 'payload has ' + k);
+assert.equal(chat[4].extra.requiem_orch_void, true); assert.equal(chat[5].extra.requiem_orch_void, true);
+assert.deepEqual(core.map((m) => m.mes), ['Greeting.', chat[1].mes, chat[2].mes, 'I pull her closer.']);  // the storyteller answers #3 again
+assert.equal(snapOf(5).state.scene.location, accepted.scene.location);
+assert.equal(snapOf(5).state.time, accepted.time);
+assert.deepEqual(snapOf(5).pre, accepted);
+assert.ok(snapOf(5).state.vetoes.some((v) => v.text.includes('floor')));
+// second rejection in a row: still anchored on the same accepted scene, earlier voids are labelled
+chat.push({ name: 'Alec', is_user: true, mes: '((wrong again))' });                                       // #7
+before = calls.length;
+nextAnswer = () => answer({ evaluation: { last_reply: 'rejected' }, time: { advance_minutes: 0 }, scene: { present: ['Ashley', 'Alec'] } });
+core = await runCore();                                                                                   // #8
+sent = calls[before].messages[1].content;
+assert.ok(sent.includes('[#4] VOID (rejected by the player, never happened) Ashley:'));
+assert.ok(sent.includes('[#5] VOID (out-of-character note'));
+assert.ok(sent.includes('the new reply answers [#3]'));
+assert.equal(core.length, 4); assert.equal(snapOf(7).state.time, accepted.time); assert.deepEqual(snapOf(7).pre, accepted);
+// an OOC that is not a rejection voids nothing; the next in-scene turn is anchored on the accepted reply #8
+chat.push({ name: 'Alec', is_user: true, mes: 'I laugh. ((more dialogue please))' });                     // #9
+nextAnswer = () => answer({ time: { advance_minutes: 2 } });
+core = await runCore();                                                                                   // #10
+assert.ok(!chat[8].extra.requiem_orch_void && !chat[9].extra.requiem_orch_void);
+assert.deepEqual(core.map((m) => m.mes), ['Greeting.', chat[1].mes, chat[2].mes, 'I pull her closer.', 'reply 8', 'I laugh. ((more dialogue please))']);
+assert.deepEqual(snapOf(9).pre, { scene: snapOf(7).state.scene, time: snapOf(7).state.time });
+
 console.log('extension tests ok;', calls.length, 'orchestrator calls');

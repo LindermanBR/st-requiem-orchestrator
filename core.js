@@ -1,6 +1,7 @@
 // Requiem Orchestrator - core logic. No SillyTavern dependencies here, so it can be tested with plain Node.
 
 export const SNAP_KEY = 'requiem_orch';
+export const VOID_KEY = 'requiem_orch_void';   // a message the player rejected: it never happened
 export const LIMITS = { facts: 40, tried: 8, working: 5, timeline: 30, directives: 20, vetoes: 20, denied: 8 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -332,13 +333,39 @@ export function parseModelJson(text) {
 const PLOT_BLOCK = /<details>\s*<summary>\s*Plot Momentum[\s\S]*?<\/details>/gi;
 export function stripPlot(text) { return String(text ?? '').replace(PLOT_BLOCK, '').trim(); }
 
+const OOC = /\(\([\s\S]*?\)\)/g;
+export function hasOoc(text) { return /\(\([\s\S]*?\)\)/.test(String(text ?? '')); }
+export function isPureOoc(text) { const t = String(text ?? ''); return hasOoc(t) && t.replace(OOC, '').trim() === ''; }
+
+/** The scene and clock as they were before the plan of the snapshot at `prev`: the last thing the player accepted. */
+export function anchorOf(chat, prev) {
+    if (!prev) return null;
+    if (prev.snap.pre) return clone(prev.snap.pre);
+    for (let i = prev.index - 1; i >= 0; i--) {             // snapshots saved before 0.5.1 carry no anchor
+        const s = chat[i]?.extra?.[SNAP_KEY];
+        if (s && s.state && s.id !== prev.snap.id) return { scene: clone(s.state.scene), time: s.state.time };
+    }
+    return null;
+}
+
+/** Newest player message before `before` that is part of the story (not void, not a bare OOC note). */
+export function lastSceneUser(chat, before) {
+    for (let i = Math.min(before, chat.length) - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (m?.is_user && !m.is_system && !m.extra?.[VOID_KEY] && !isPureOoc(m.mes)) return i;
+    }
+    return -1;
+}
+
 export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1) {
     const rows = [];
     for (let i = uptoIndex; i >= 0 && rows.length < count; i--) {
         const m = chat[i];
         if (!m || m.is_system) continue;
         const body = i === keepPlotOf ? String(m.mes ?? '') : stripPlot(m.mes);
-        rows.push(`[#${i}] ${m.is_user ? 'PLAYER (' + (m.name || 'user') + ')' : (m.name || 'NPC')}:\n${body}`);
+        const who = m.is_user ? 'PLAYER (' + (m.name || 'user') + ')' : (m.name || 'NPC');
+        const tag = m.extra?.[VOID_KEY] ? (m.is_user ? 'VOID (out-of-character note that rejected a reply, not part of the story) ' : 'VOID (rejected by the player, never happened) ') : '';
+        rows.push(`[#${i}] ${tag}${who}:\n${body}`);
     }
     return rows.reverse().join('\n\n');
 }
@@ -351,7 +378,7 @@ export function stateForModel(state) {
     return s;
 }
 
-export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, mode }) {
+export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, anchor, mode }) {
     const parts = [];
     parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario].filter(Boolean).join('\n\n') + '\n</card>');
     parts.push('<persona>\nPlayer character: ' + (card.userName || '') + '\n' + (card.persona || '(no persona text)') + '\n</persona>');
@@ -369,6 +396,21 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         parts.push('<rejected_reply>\nThe player rejected the last reply. It never happened: nothing in it is a fact.\nReason given: ' + (rejected.reason || '(none)') + '\nRejected text:\n' + stripPlot(rejected.text).slice(0, 6000) + '\n</rejected_reply>');
     }
     parts.push('<transcript>\n' + transcript + '\n</transcript>');
+    if (anchor) {
+        const a = anchor;
+        const lines = [`Read this only if the out-of-character note in [#${userIndex}] rejects reply [#${lastReplyIndex}]. Otherwise ignore it.`,
+            `Reply [#${lastReplyIndex}] never happened, so the scene in <state> is wrong: it describes that reply. The real scene is the one the player last accepted:`];
+        const when = timeLabel({ time: a.time, startDate: state.startDate });
+        if (when) lines.push('TIME: ' + when + ' (use {"advance_minutes":0}: no story time passed)');
+        if (a.scene?.location) lines.push('PLACE: ' + a.scene.location);
+        if (a.scene?.present?.length) lines.push('PRESENT: ' + a.scene.present.join(', '));
+        if (a.scene?.physics) lines.push('POSITIONS: ' + a.scene.physics);
+        lines.push(a.answerIndex >= 0 && a.answerIndex !== userIndex
+            ? `Plan the moment again from exactly there: the new reply answers [#${a.answerIndex}], the player's last in-scene message, as if [#${lastReplyIndex}] had never been written.`
+            : `Plan the moment again from exactly there: the new reply answers the in-scene part of [#${userIndex}].`);
+        lines.push('Everything accepted before that stays as it happened: do not undo it, do not restage it, do not go back to an earlier beat. Messages marked VOID in the transcript never happened: never continue from them and never reuse what they contain.');
+        parts.push('<if_rejected>\n' + lines.join('\n') + '\n</if_rejected>');
+    }
     if (mode === 'replan') {
         parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
     } else {

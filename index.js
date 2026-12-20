@@ -3,7 +3,7 @@
 // The storyteller (your normal chat model and preset) only writes the prose.
 
 import {
-    SNAP_KEY, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
+    SNAP_KEY, VOID_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, presetSystemText, buildBriefing, validateOutput,
     timeLabel, DEFAULT_SYSTEM,
 } from './core.js';
@@ -187,7 +187,15 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     const transcript = buildTranscript(chat, upto, Number(settings().historyMessages) || 30, prev ? -1 : prevReplyIndex(chat, upto + 1));
     setStatus('busy', 'Lendo o lorebook…');
     const lorebook = await lorebookText(chat, upto, contextSize);
-    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: u >= 0 ? prevReplyIndex(chat, u) : upto, userIndex: u, choices, rejected: reject, mode: 'scene' });
+    // An OOC note may reject the last reply. Then the state on file describes a reply that never happened,
+    // so the model also gets the scene the player last accepted, and the code rebuilds from it.
+    const replyIndex = u >= 0 ? prevReplyIndex(chat, u) : upto;
+    let anchor = null;
+    if (prev && u >= 0 && !reject && replyIndex >= 0 && hasOoc(chat[u].mes)) {
+        const a = anchorOf(chat, prev);
+        if (a) anchor = { ...a, answerIndex: isPureOoc(chat[u].mes) ? lastSceneUser(chat, u) : u };
+    }
+    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: reject, anchor, mode: 'scene' });
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
 
     running = new AbortController(); userAborted = false;
@@ -196,13 +204,23 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     liveStart(payload);
     try {
         const { out, reasoning, raw } = await askOrchestrator(payload, 'scene', running.signal);
-        const withChoices = applyChoices(base, choices);
+        const withChoices = clone(applyChoices(base, choices));
+        const rejected = !!anchor && out?.evaluation?.last_reply === 'rejected';
+        if (rejected) { withChoices.scene = clone(anchor.scene); withChoices.time = anchor.time; }
         const { state, log } = applyOutput(withChoices, out, upto);
         const snap = {
             v: 1, id: c.uuidv4 ? c.uuidv4() : String(Date.now()) + Math.random(), at: Date.now(), turn: upto,
             src: u >= 0 ? hash(chat[u].mes) + ':' + (prev ? prev.snap.id : '0') : '',
             state, briefing: buildBriefing(state, out), evaluation: out.evaluation ?? null, reasoning, raw, log,
+            // what the player had accepted before this plan; a later rejection rebuilds the scene from here
+            pre: rejected ? { scene: clone(anchor.scene), time: anchor.time } : { scene: clone(base.scene), time: base.time },
         };
+        if (rejected) {
+            const marked = [replyIndex];
+            chat[replyIndex].extra = chat[replyIndex].extra || {}; chat[replyIndex].extra[VOID_KEY] = true;
+            if (isPureOoc(chat[u].mes)) { chat[u].extra = chat[u].extra || {}; chat[u].extra[VOID_KEY] = true; marked.push(u); }
+            live?.events.push({ t: Date.now(), msg: 'Resposta rejeitada por OOC: mensagens ' + marked.map((i) => '#' + i).join(' e ') + ' anuladas. A cena voltou para a última resposta aceita.' });
+        }
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
@@ -280,6 +298,12 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
         inject('');
         if (!aborted) notify('error', 'O orquestrador falhou e a geração foi parada: ' + (err?.message || err), { timeOut: 12000 });
         abort(true);
+    } finally {
+        // rejected replies and the OOC notes that rejected them never reach the storyteller
+        // (coreChat holds copies; a copy made before the mark is matched by its content)
+        const key = (m) => [m?.is_user ? 1 : 0, m?.send_date ?? '', m?.mes ?? ''].join('|');
+        const voided = new Set((c.chat || []).filter((m) => m?.extra?.[VOID_KEY]).map(key));
+        if (Array.isArray(_coreChat)) for (let i = _coreChat.length - 1; i >= 0; i--) if (_coreChat[i]?.extra?.[VOID_KEY] || voided.has(key(_coreChat[i]))) _coreChat.splice(i, 1);
     }
 };
 
