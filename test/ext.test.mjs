@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { readFileSync } from 'node:fs';
+
+const dom = new JSDOM('<body><div id="rightSendForm"><div id="send_but"></div></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div></body>');
+globalThis.window = dom.window; globalThis.document = dom.window.document;
+const toasts = [];
+globalThis.toastr = { info: (t) => (toasts.push(['info', t]), {}), warning: (t) => toasts.push(['warn', t]), error: (t) => toasts.push(['error', t]), clear() {} };
+globalThis.jQuery = (fn) => fn();
+
+const preset = JSON.parse(readFileSync(process.env.REQUIEM_ORCH_PRESET || '../../../requiem/Requiem Orchestrator.json', 'utf8'));
+const handlers = {};
+const calls = [];
+let nextAnswer = null; let popupAnswer = null; const injected = {};
+const chat = [{ name: 'Ashley', is_user: false, mes: 'Greeting.' }];
+const meta = {};
+const C = {
+  chat, chatMetadata: meta, name1: 'Alec', name2: 'Ashley', groupId: null,
+  extensionSettings: { connectionManager: { profiles: [{ id: 'p1', name: 'DeepSeek V4 Pro' }] } },
+  saveSettingsDebounced() {}, saveMetadata() {}, saveChat: async () => {}, uuidv4: () => 'id' + Math.random(),
+  substituteParams: (t) => t.replaceAll('{{user}}', 'Alec').replaceAll('{{char}}', 'Ashley'),
+  getCharacterCardFields: () => ({ description: 'Ashley, cheerleader.', personality: '', scenario: 'College.', persona: 'Alec, nerd.' }),
+  getPresetManager: () => ({ getCompletionPresetByName: (n) => (n === 'Requiem Orchestrator' ? preset : undefined), getAllPresets: () => ['Requiem Orchestrator', 'Requiem Storyteller'] }),
+  ConnectionManagerRequestService: { sendRequest: async (id, messages, max) => { calls.push({ id, messages, max }); const a = nextAnswer(calls.length); if (a instanceof Error) throw a; return { content: a, reasoning: 'thought' }; } },
+  setExtensionPrompt: (k, v, pos, depth) => { injected.value = v; injected.pos = pos; injected.depth = depth; },
+  eventSource: { on: (e, f) => { (handlers[e] ||= []).push(f); } },
+  eventTypes: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc', MESSAGE_DELETED: 'md', MESSAGE_SWIPED: 'ms', MESSAGE_EDITED: 'me', GENERATION_STOPPED: 'gs', GENERATION_ENDED: 'ge', APP_READY: 'ar' },
+  getWorldInfoPrompt: async (lines, max, dry) => { assert.equal(dry, true); assert.ok(lines[0].startsWith('Alec: ')); return { worldInfoString: 'Alpha House: frat house on Greek Row.', worldInfoDepth: [{ depth: 4, entries: ['Jace: Ashley\'s ex.'] }] }; },
+  POPUP_TYPE: { INPUT: 3, TEXT: 1 }, callGenericPopup: async () => popupAnswer,
+  executeSlashCommandsWithOptions: async (cmd) => { assert.equal(cmd, '/regenerate'); chat.pop(); await run('regenerate'); },
+};
+globalThis.SillyTavern = { getContext: () => C };
+await import('../index.js');
+C.extensionSettings.requiem_orchestrator.profileId = 'p1';
+handlers.ar.forEach((f) => f());
+
+let aborted = false;
+async function run(type) { aborted = false; await globalThis.requiemOrchestratorInterceptor([], 1000, (v) => { aborted = v; }, type); if (!aborted && injected.value) { if (type === 'swipe') chat[chat.length - 1].mes = 'reply swipe'; else if (type !== 'continue') chat.push({ name: 'Ashley', is_user: false, mes: 'reply ' + chat.length }); handlers.mr.forEach((f) => f(chat.length - 1)); } handlers.ge.forEach((f) => f()); }
+const answer = (o) => JSON.stringify({ mode: 'scene', evaluation: { last_reply: 'accepted' }, scene: { location: 'Alpha House - Living room', present: ['Ashley', 'Alec'] }, changes: [], plot: { move: 'm', next_paths: [{ id: 'A', title: 'Dance', text: 'Ashley pulls him to dance.', verdict: 'weak' }, { id: 'B', title: 'Admit', text: 'Ashley admits the bet.', verdict: 'best' }], suggested: ['B'], reason: 'r' }, briefing: 'WHAT HAPPENS NOW\nAshley admits.', ...o });
+
+// UI exists
+assert.ok(document.getElementById('rqo_button') && document.getElementById('rqo_wand') && document.getElementById('rqo_settings') && document.getElementById('rqo_panel'));
+assert.equal(document.querySelectorAll('#rqo_profile option').length, 2);
+
+// turn 1: player message -> orchestrator -> briefing injected -> snapshot on both messages
+chat.push({ name: 'Alec', is_user: true, mes: 'I sit down. ((no sofa in this room))' });
+nextAnswer = () => answer({ time: { set: '2025-11-01T22:51' }, changes: [{ op: 'add_fact', text: 'Alec sat on the corner armchair.', known_by: ['Ashley', 'Alec'] }, { op: 'add_veto', text: 'no sofa in this room' }] });
+await run('normal');
+assert.equal(calls.length, 1); assert.equal(calls[0].id, 'p1');
+assert.ok(calls[0].messages[0].content.includes('<orchestrator>') && !calls[0].messages[0].content.includes('{{user}}'));
+assert.ok(calls[0].messages[1].content.includes('first_turn="true"') && calls[0].messages[1].content.includes('[#1] PLAYER (Alec)'));
+assert.equal(chat.length, 3);
+assert.ok(calls[0].messages[1].content.includes('<lorebook>') && calls[0].messages[1].content.includes('Greek Row') && calls[0].messages[1].content.includes("Jace: Ashley's ex."));
+assert.ok(chat[1].extra.requiem_orch.briefing.includes('Sat, 01 Nov 2025, 10:51 PM (Day 1)'));
+assert.ok(chat[1].extra.requiem_orch.briefing.includes('- no sofa in this room'));
+assert.equal(chat[2].extra.requiem_orch.id, chat[1].extra.requiem_orch.id);
+assert.equal(injected.value, '', 'briefing is cleared after the generation');
+
+// swipe: no second orchestrator call
+await run('swipe');
+assert.equal(calls.length, 1, 'swipe reuses the briefing');
+
+// panel: every tab renders; choose B, deny A with a reason, custom text
+document.getElementById('rqo_button').click();
+for (let i = 0; i < 6; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();
+const click = (text, n = 0) => [...document.querySelectorAll('#rqo_body button')].filter((b) => b.textContent === text)[n].click();
+click('Escolher', 1); click('Negar', 0);
+const ta = document.querySelector('#rqo_body textarea[aria-label]'); ta.value = 'never in front of friends'; ta.dispatchEvent(new dom.window.Event('input'));
+assert.ok(document.getElementById('rqo_plan').textContent.startsWith('seguir B. Negado: A'));
+assert.deepEqual(meta.requiem_orch_choices.sel, ['B']);
+
+// turn 2: decisions reach the orchestrator, denied path reaches the storyteller, choices are consumed
+chat.push({ name: 'Alec', is_user: true, mes: 'I look at her.' });
+nextAnswer = () => answer({ time: { advance_minutes: 3 }, changes: [{ op: 'add_tried', approach: 'ask to dance', result: 'refused', lesson: 'not in public' }] });
+await run('normal');
+assert.equal(calls.length, 2);
+const p2 = calls[1].messages[1].content;
+assert.ok(p2.includes('CHOSEN B: Admit') && p2.includes('DENIED A: Dance') && p2.includes('never in front of friends') && !p2.includes('first_turn'));
+assert.ok(p2.includes('Alec sat on the corner armchair.'));
+assert.ok(chat[3].extra.requiem_orch.briefing.includes('10:54 PM') && chat[3].extra.requiem_orch.briefing.includes('Dance: Ashley pulls him to dance. (never in front of friends)'));
+assert.deepEqual(meta.requiem_orch_choices.sel, []); assert.equal(meta.requiem_orch_choices.snapId, chat[4].extra.requiem_orch.id);
+
+// invalidate: reason + rejected text go to the orchestrator, reply is regenerated
+popupAnswer = 'she invented a sofa';
+nextAnswer = () => answer({ evaluation: { last_reply: 'rejected', reason: 'sofa' } });
+[...document.querySelectorAll('#rqo_wand .list-group-item')][0].click();
+await new Promise((r) => setTimeout(r, 20));
+assert.equal(calls.length, 3);
+assert.ok(calls[2].messages[1].content.includes('<rejected_reply>') && calls[2].messages[1].content.includes('she invented a sofa') && calls[2].messages[1].content.includes('reply 4'));
+assert.equal(chat.length, 5);
+
+// bad JSON once -> one retry; failure twice -> generation stopped
+chat.push({ name: 'Alec', is_user: true, mes: 'ok' });
+nextAnswer = (n) => (n === 4 ? 'sorry, here it is' : answer({}));
+await run('normal');
+assert.equal(calls.length, 5); assert.equal(aborted, false); assert.equal(chat.length, 7);
+chat.push({ name: 'Alec', is_user: true, mes: 'again' });
+nextAnswer = () => new Error('HTTP 500');
+await run('normal');
+assert.equal(aborted, true); assert.ok(toasts.some((t) => t[0] === 'error')); assert.equal(chat.length, 8);
+
+// delete back to message #2: state is the one from #2, nothing later survives
+chat.length = 3;
+handlers.md.forEach((f) => f());
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Tentativas').click();
+assert.ok(!document.getElementById('rqo_body').textContent.includes('ask to dance'));
+
+// edit: delete a fact by hand
+[...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Fatos').click();
+click('Apagar', 0); await new Promise((r) => setTimeout(r, 10));
+assert.equal(chat[2].extra.requiem_orch.state.facts.length, 0);
+console.log('extension tests ok;', calls.length, 'orchestrator calls');

@@ -1,0 +1,338 @@
+// Requiem Orchestrator - core logic. No SillyTavern dependencies here, so it can be tested with plain Node.
+
+export const SNAP_KEY = 'requiem_orch';
+export const LIMITS = { facts: 40, tried: 8, working: 5, timeline: 30, directives: 20, vetoes: 20, denied: 8 };
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function emptyState() {
+    return {
+        time: null, startDate: null,
+        scene: { location: '', present: [], physics: '' },
+        goals: { story: '', stage: '', next: '', npcs: [] },
+        relationship: [],
+        facts: [], nextFact: 1,
+        tried: [], working: [],
+        directives: [], vetoes: [],
+        timeline: [],
+        plot: { blocking: '', approach: '', move: '', paths: [], suggested: [], reason: '', denied: [] },
+    };
+}
+
+export function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+export function hash(str) {
+    let h = 5381;
+    const s = String(str ?? '');
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+}
+
+const str = (v, max = 600) => (typeof v === 'string' ? v : v == null ? '' : String(v)).trim().slice(0, max);
+const list = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
+
+// ---------- time (the code owns the calendar, the model only says how much time passed) ----------
+
+export function parseTime(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})/.exec(String(s ?? ''));
+    if (!m) return null;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function fmtIso(d) {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
+export function dayNumber(state) {
+    const now = parseTime(state.time); const start = parseTime(state.startDate);
+    if (!now || !start) return null;
+    const a = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const b = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+    return Math.round((a - b) / 86400000) + 1;
+}
+
+export function timeLabel(state) {
+    const d = parseTime(state.time);
+    if (!d) return '';
+    let h = d.getUTCHours(); const ampm = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+    const day = dayNumber(state);
+    return `${DAYS[d.getUTCDay()]}, ${String(d.getUTCDate()).padStart(2, '0')} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${h}:${String(d.getUTCMinutes()).padStart(2, '0')} ${ampm}` + (day ? ` (Day ${day})` : '');
+}
+
+export function dateLabel(state) {
+    const d = parseTime(state.time);
+    if (!d) return '';
+    return `${DAYS[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, '0')} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+function applyTime(state, t, log) {
+    if (!t || typeof t !== 'object') return;
+    if (t.set) {
+        const d = parseTime(t.set);
+        if (d) {
+            const cur = parseTime(state.time);
+            if (cur && d < cur && !t.allow_back) { log.push('time.set ignored: it would go back in time'); }
+            else { state.time = fmtIso(d); if (!state.startDate) state.startDate = state.time; }
+        } else log.push('time.set ignored: bad format');
+    }
+    const adv = Number(t.advance_minutes);
+    if (Number.isFinite(adv) && adv > 0) {
+        const cur = parseTime(state.time);
+        if (cur) state.time = fmtIso(new Date(cur.getTime() + Math.min(adv, 60 * 24 * 365) * 60000));
+        else log.push('time.advance ignored: no date set yet');
+    }
+}
+
+// ---------- changes (the model proposes, the code validates and applies) ----------
+
+export function applyOutput(prev, out, turn) {
+    const state = clone(prev);
+    const log = [];
+    const before = state.scene.location;
+
+    applyTime(state, out.time, log);
+
+    if (out.scene && typeof out.scene === 'object') {
+        if (str(out.scene.location)) state.scene.location = str(out.scene.location, 200);
+        if (Array.isArray(out.scene.present)) state.scene.present = out.scene.present.map((x) => str(x, 60)).filter(Boolean).slice(0, 12);
+        if (out.scene.physics != null) state.scene.physics = str(out.scene.physics, 400);
+    }
+    if (before && state.scene.location && before !== state.scene.location) state.plot.denied = [];
+
+    for (const raw of list(out.changes)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const c = raw; const op = str(c.op, 40);
+        switch (op) {
+            case 'add_fact': {
+                const text = str(c.text);
+                if (!text) { log.push('add_fact without text'); break; }
+                if (state.facts.some((f) => f.text.toLowerCase() === text.toLowerCase())) break;
+                state.facts.push({ id: 'f' + String(state.nextFact++).padStart(3, '0'), text, kind: str(c.kind, 30) || 'fact', known_by: list(c.known_by).map((x) => str(x, 60)).filter(Boolean), turn });
+                break;
+            }
+            case 'update_fact': {
+                const f = state.facts.find((x) => x.id === c.id);
+                if (!f) { log.push('update_fact: unknown id ' + c.id); break; }
+                if (f.locked) { log.push('update_fact: ' + f.id + ' was edited by the player and is locked'); break; }
+                if (str(c.text)) f.text = str(c.text);
+                if (Array.isArray(c.known_by)) f.known_by = c.known_by.map((x) => str(x, 60)).filter(Boolean);
+                break;
+            }
+            case 'add_known_by': {
+                const f = state.facts.find((x) => x.id === c.id);
+                if (!f) { log.push('add_known_by: unknown id ' + c.id); break; }
+                for (const n of list(c.names)) { const s = str(n, 60); if (s && !f.known_by.includes(s)) f.known_by.push(s); }
+                break;
+            }
+            case 'remove_fact': {
+                const f = state.facts.find((x) => x.id === c.id);
+                if (f && f.locked) { log.push('remove_fact: ' + f.id + ' is locked'); break; }
+                state.facts = state.facts.filter((x) => x.id !== c.id);
+                break;
+            }
+            case 'add_tried': {
+                const approach = str(c.approach, 300);
+                if (!approach) break;
+                state.tried.push({ approach, result: str(c.result, 300), lesson: str(c.lesson, 300), turn });
+                break;
+            }
+            case 'set_working': {
+                state.working = list(c.items).map((w) => (typeof w === 'string' ? { text: str(w, 300), evidence: '' } : { text: str(w?.text, 300), evidence: str(w?.evidence, 300) })).filter((w) => w.text);
+                break;
+            }
+            case 'add_directive': {
+                const text = str(c.text, 300);
+                if (text && !state.directives.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.directives.push({ text, turn });
+                break;
+            }
+            case 'remove_directive': {
+                const t = str(c.text, 300).toLowerCase();
+                state.directives = state.directives.filter((d) => d.text.toLowerCase() !== t);
+                break;
+            }
+            case 'add_veto': {
+                const text = str(c.text, 300);
+                if (text && !state.vetoes.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.vetoes.push({ text, turn });
+                break;
+            }
+            case 'set_goal': {
+                const field = str(c.field, 20);
+                if (['story', 'stage', 'next'].includes(field)) state.goals[field] = str(c.value, 300);
+                else log.push('set_goal: unknown field ' + field);
+                break;
+            }
+            case 'set_npc_goal': {
+                const npc = str(c.npc, 60);
+                if (!npc) break;
+                const cur = state.goals.npcs.find((n) => n.npc === npc);
+                const val = { npc, goal: str(c.goal, 300), stance: str(c.stance, 30) };
+                if (cur) Object.assign(cur, { goal: val.goal || cur.goal, stance: val.stance || cur.stance }); else state.goals.npcs.push(val);
+                break;
+            }
+            case 'set_relationship': {
+                const npc = str(c.npc, 60);
+                if (!npc) break;
+                const cur = state.relationship.find((n) => n.npc === npc);
+                if (cur) cur.value = str(c.value, 120); else state.relationship.push({ npc, value: str(c.value, 120) });
+                break;
+            }
+            case 'add_timeline': {
+                const text = str(c.text, 300);
+                if (text) state.timeline.push({ day: dayNumber(state), date: dateLabel(state), text, turn });
+                break;
+            }
+            default: log.push('unknown op: ' + op);
+        }
+    }
+
+    if (out.plot && typeof out.plot === 'object') {
+        const p = out.plot;
+        if (p.blocking != null) state.plot.blocking = str(p.blocking, 300);
+        if (p.approach != null) state.plot.approach = str(p.approach, 300);
+        if (p.move != null) state.plot.move = str(p.move, 600);
+        if (Array.isArray(p.next_paths)) {
+            state.plot.paths = p.next_paths.filter((x) => x && typeof x === 'object').slice(0, 4).map((x, i) => ({
+                id: str(x.id, 2).toUpperCase() || 'ABCD'[i], title: str(x.title, 80), text: str(x.text, 400), verdict: str(x.verdict, 300),
+            }));
+        }
+        const ids = state.plot.paths.map((x) => x.id);
+        state.plot.suggested = list(p.suggested).map((x) => str(x, 2).toUpperCase()).filter((x) => ids.includes(x));
+        if (p.reason != null) state.plot.reason = str(p.reason, 300);
+    }
+
+    // caps: oldest unlocked entries go first
+    while (state.facts.length > LIMITS.facts) { const i = state.facts.findIndex((f) => !f.locked); state.facts.splice(i < 0 ? 0 : i, 1); }
+    for (const k of ['tried', 'working', 'timeline', 'directives', 'vetoes']) while (state[k].length > LIMITS[k]) state[k].shift();
+    return { state, log };
+}
+
+// The player's decisions on the forecast become data the code keeps, whatever the model does.
+export function applyChoices(state, choices) {
+    if (!choices) return state;
+    const s = clone(state);
+    for (const [id, reason] of Object.entries(choices.neg || {})) {
+        const p = s.plot.paths.find((x) => x.id === id);
+        if (p) s.plot.denied.push({ text: (p.title ? p.title + ': ' : '') + p.text, reason: str(reason, 300) });
+    }
+    while (s.plot.denied.length > LIMITS.denied) s.plot.denied.shift();
+    return s;
+}
+
+// ---------- snapshots: every message carries the state that produced it ----------
+
+export function findSnapshot(chat, beforeIndex) {
+    for (let i = Math.min(beforeIndex, chat.length) - 1; i >= 0; i--) {
+        const s = chat[i]?.extra?.[SNAP_KEY];
+        if (s && s.state) return { index: i, snap: s };
+    }
+    return null;
+}
+
+export function lastUserIndex(chat) {
+    for (let i = chat.length - 1; i >= 0; i--) if (chat[i]?.is_user && !chat[i]?.is_system) return i;
+    return -1;
+}
+
+// ---------- model output ----------
+
+export function parseModelJson(text) {
+    let t = String(text ?? '').trim();
+    t = t.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    const a = t.indexOf('{'); const b = t.lastIndexOf('}');
+    if (a < 0 || b <= a) throw new Error('O orquestrador não devolveu JSON.');
+    const body = t.slice(a, b + 1);
+    try { return JSON.parse(body); } catch (e) {
+        try { return JSON.parse(body.replace(/,\s*([}\]])/g, '$1')); } catch { throw new Error('JSON inválido do orquestrador: ' + e.message); }
+    }
+}
+
+// ---------- prompt for the orchestrator ----------
+
+const PLOT_BLOCK = /<details>\s*<summary>\s*Plot Momentum[\s\S]*?<\/details>/gi;
+export function stripPlot(text) { return String(text ?? '').replace(PLOT_BLOCK, '').trim(); }
+
+export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1) {
+    const rows = [];
+    for (let i = uptoIndex; i >= 0 && rows.length < count; i--) {
+        const m = chat[i];
+        if (!m || m.is_system) continue;
+        const body = i === keepPlotOf ? String(m.mes ?? '') : stripPlot(m.mes);
+        rows.push(`[#${i}] ${m.is_user ? 'PLAYER (' + (m.name || 'user') + ')' : (m.name || 'NPC')}:\n${body}`);
+    }
+    return rows.reverse().join('\n\n');
+}
+
+export function stateForModel(state) {
+    const s = clone(state);
+    delete s.nextFact;
+    s.now = timeLabel(state) || 'not set yet';
+    s.facts = s.facts.map((f) => ({ id: f.id, text: f.text, kind: f.kind, known_by: f.known_by, ...(f.locked ? { locked_by_player: true } : {}) }));
+    return s;
+}
+
+export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, mode }) {
+    const parts = [];
+    parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario].filter(Boolean).join('\n\n') + '\n</card>');
+    parts.push('<persona>\nPlayer character: ' + (card.userName || '') + '\n' + (card.persona || '(no persona text)') + '\n</persona>');
+    if (lorebook) parts.push('<lorebook>\nWorld and character entries active for this scene. Same authority as the card.\n' + String(lorebook).slice(0, 24000) + '\n</lorebook>');
+    parts.push('<state' + (isFirst ? ' first_turn="true"' : '') + '>\n' + JSON.stringify(stateForModel(state), null, 1) + '\n</state>');
+    if (choices && (choices.sel?.length || Object.keys(choices.neg || {}).length || choices.custom)) {
+        const path = (id) => state.plot.paths.find((p) => p.id === id);
+        const lines = [];
+        for (const id of choices.sel || []) { const p = path(id); if (p) lines.push(`CHOSEN ${id}: ${p.title}. ${p.text}`); }
+        for (const [id, reason] of Object.entries(choices.neg || {})) { const p = path(id); if (p) lines.push(`DENIED ${id}: ${p.title}. ${p.text}` + (reason ? ` | reason: ${reason}` : '')); }
+        if (choices.custom) lines.push('CUSTOM PATH written by the player: ' + choices.custom);
+        parts.push('<player_path_decisions>\n' + lines.join('\n') + '\n</player_path_decisions>');
+    }
+    if (rejected) {
+        parts.push('<rejected_reply>\nThe player rejected the last reply. It never happened: nothing in it is a fact.\nReason given: ' + (rejected.reason || '(none)') + '\nRejected text:\n' + stripPlot(rejected.text).slice(0, 6000) + '\n</rejected_reply>');
+    }
+    parts.push('<transcript>\n' + transcript + '\n</transcript>');
+    if (mode === 'replan') {
+        parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
+    } else {
+        parts.push(`TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '') + '. Return the JSON object described in your instructions and nothing else.');
+    }
+    return parts.join('\n\n');
+}
+
+export function presetSystemText(preset) {
+    if (!preset || !Array.isArray(preset.prompts)) return '';
+    const order = (preset.prompt_order || []).slice(-1)[0]?.order;
+    const byId = new Map(preset.prompts.map((p) => [p.identifier, p]));
+    const picked = Array.isArray(order) ? order.filter((o) => o.enabled).map((o) => byId.get(o.identifier)) : preset.prompts.filter((p) => p.enabled !== false);
+    return picked.filter((p) => p && !p.marker && str(p.content, 1e6)).map((p) => p.content.trim()).join('\n\n');
+}
+
+// ---------- briefing for the storyteller (the code adds what must never be lost) ----------
+
+export function buildBriefing(state, out) {
+    if (out.mode === 'ooc_reply') {
+        return '<briefing>\nMODE: OOC REPLY. Write no scene. Reply with exactly this, as plain out-of-character text:\n' + str(out.ooc_reply, 3000) + '\n</briefing>';
+    }
+    const lines = [];
+    if (state.time) lines.push('DATE AND TIME: ' + timeLabel(state));
+    if (state.scene.location) lines.push('PLACE: ' + state.scene.location);
+    if (state.scene.present.length) lines.push('PRESENT: ' + state.scene.present.join(', '));
+    if (state.scene.physics) lines.push('POSITIONS: ' + state.scene.physics);
+    lines.push('');
+    lines.push(str(out.briefing, 8000));
+    if (state.directives.length) { lines.push(''); lines.push('STANDING PLAYER DIRECTIVES'); for (const d of state.directives) lines.push('- ' + d.text); }
+    const never = [...state.vetoes.map((v) => v.text), ...state.plot.denied.map((d) => d.text + (d.reason ? ' (' + d.reason + ')' : ''))];
+    if (never.length) { lines.push(''); lines.push('NEVER IN THIS REPLY'); for (const n of never) lines.push('- ' + n); }
+    return '<briefing>\n' + lines.join('\n').trim() + '\n</briefing>';
+}
+
+export function validateOutput(out, mode) {
+    if (!out || typeof out !== 'object') throw new Error('Resposta vazia do orquestrador.');
+    if (mode === 'replan') { if (!out.plot || !Array.isArray(out.plot.next_paths)) throw new Error('O orquestrador não devolveu os paths.'); return; }
+    if (out.mode === 'ooc_reply') { if (!str(out.ooc_reply)) throw new Error('OOC sem texto de resposta.'); return; }
+    if (!str(out.briefing, 99999)) throw new Error('O orquestrador não devolveu o briefing.');
+}
+
+export const DEFAULT_SYSTEM = `You are the Orchestrator of a fictional roleplay. You do not write prose. You read the card, the saved state and the transcript, decide what the NPCs do in the next reply, keep the state, and write a briefing for a separate storyteller model.
+Never decide anything for the player character. Return one JSON object only:
+{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"changes":[],"plot":{"blocking":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;

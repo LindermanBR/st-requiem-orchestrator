@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import * as C from '../core.js';
+
+// time
+let st = C.emptyState();
+let r = C.applyOutput(st, { time: { set: '2025-10-24T08:00' }, scene: { location: 'Campus - Parking', present: ['Ashley', 'Alec'] },
+  changes: [{ op: 'add_fact', text: 'Ashley defended Alec in front of the three.', kind: 'event', known_by: ['Ashley', 'Alec'] }, { op: 'set_goal', field: 'story', value: 'secret romance' }, { op: 'add_timeline', text: 'Parking lot.' }, { op: 'bogus' }],
+  plot: { next_paths: [{ id: 'a', title: 'Dance', text: 'Ashley pulls him.' }, { id: 'B', title: 'Admit', text: 'Ashley admits.' }], suggested: ['b', 'Z'] }, briefing: 'x' }, 3);
+st = r.state;
+assert.equal(C.timeLabel(st), 'Fri, 24 Oct 2025, 8:00 AM (Day 1)');
+assert.equal(st.facts[0].id, 'f001'); assert.deepEqual(st.plot.suggested, ['B']); assert.equal(st.plot.paths[0].id, 'A');
+assert.ok(r.log.some((l) => l.includes('bogus')));
+r = C.applyOutput(st, { time: { advance_minutes: 60 * 24 * 8 + 891 } }, 4); st = r.state;
+assert.equal(C.timeLabel(st), 'Sat, 01 Nov 2025, 10:51 PM (Day 9)');
+r = C.applyOutput(st, { time: { set: '2025-10-01T10:00' } }, 5);
+assert.equal(r.state.time, st.time, 'time never goes back'); 
+// duplicate fact ignored, locked fact protected
+st.facts[0].locked = true;
+r = C.applyOutput(st, { changes: [{ op: 'add_fact', text: 'ashley defended alec in front of the three.' }, { op: 'update_fact', id: 'f001', text: 'changed' }, { op: 'remove_fact', id: 'f001' }] }, 6);
+assert.equal(r.state.facts.length, 1); assert.equal(r.state.facts[0].text, 'Ashley defended Alec in front of the three.');
+// choices: denied paths are kept by code and reach the briefing; cleared on location change
+let s2 = C.applyChoices(st, { sel: ['B'], neg: { A: 'she would never do it in front of friends' }, custom: '' });
+assert.equal(s2.plot.denied.length, 1);
+let b = C.buildBriefing(C.applyOutput(s2, { changes: [{ op: 'add_veto', text: 'no sofa in this room' }, { op: 'add_directive', text: 'no third-party interruptions' }], briefing: 'WHAT HAPPENS NOW\nAshley admits.' }, 7).state, { briefing: 'WHAT HAPPENS NOW\nAshley admits.' });
+assert.ok(b.includes('DATE AND TIME: Sat, 01 Nov 2025') && b.includes('NEVER IN THIS REPLY') && b.includes('Dance: Ashley pulls him. (she would never') && b.includes('STANDING PLAYER DIRECTIVES'));
+assert.equal(C.applyOutput(s2, { scene: { location: 'Dorm' } }, 8).state.plot.denied.length, 0);
+// snapshots: deleting messages leaves no garbage
+const snap = (id, facts) => ({ [C.SNAP_KEY]: { id, state: { ...C.emptyState(), facts } } });
+let chat = [];
+for (let i = 0; i <= 54; i++) chat.push({ is_user: i % 2 === 0, mes: 'm' + i, extra: i >= 40 ? snap('s' + i, [{ id: 'f' + i }]) : {} });
+assert.equal(C.findSnapshot(chat, chat.length).snap.id, 's54');
+let cut = chat.slice(0, 41);                       // back to #40
+assert.equal(C.findSnapshot(cut, cut.length).snap.id, 's40');
+let mid = [...chat.slice(0, 50), chat[54]];        // delete 50..53, keep 54
+assert.equal(C.findSnapshot(mid, mid.length).snap.id, 's54');
+assert.equal(C.findSnapshot(mid, mid.length - 1).snap.id, 's49');
+assert.equal(C.lastUserIndex(chat), 54);
+// parsing
+assert.deepEqual(C.parseModelJson('```json\n{"a":[1,2,],}\n```'), { a: [1, 2] });
+assert.throws(() => C.parseModelJson('no json'));
+assert.throws(() => C.validateOutput({ mode: 'scene' }, 'scene'));
+C.validateOutput({ mode: 'ooc_reply', ooc_reply: 'ok' }, 'scene');
+assert.ok(C.buildBriefing(st, { mode: 'ooc_reply', ooc_reply: 'Paused.' }).includes('MODE: OOC REPLY'));
+// transcript strips old plot blocks; payload carries decisions and rejection
+const t = C.buildTranscript([{ name: 'Ashley', mes: 'Hi <details><summary>Plot Momentum</summary>x</details>' }, { is_user: true, name: 'Alec', mes: 'yo' }], 1, 30);
+assert.ok(!t.includes('Plot Momentum') && t.includes('[#1] PLAYER (Alec)'));
+const pay = C.buildUserPayload({ card: { charName: 'Ashley', userName: 'Alec', description: 'd' }, state: st, isFirst: false, transcript: t, lastReplyIndex: 0, userIndex: 1, choices: { sel: ['B'], neg: { A: 'no' }, custom: 'she leaves' }, rejected: { reason: 'sofa', text: 'bad' }, mode: 'scene' });
+for (const k of ['CHOSEN B: Admit', 'DENIED A: Dance', 'reason: no', 'CUSTOM PATH', '<rejected_reply>', '"now": "Sat, 01 Nov 2025']) assert.ok(pay.includes(k), k);
+// preset -> system text respects toggles and skips markers
+import { readFileSync } from 'node:fs';
+const preset = JSON.parse(readFileSync(process.env.REQUIEM_ORCH_PRESET || '../../../requiem/Requiem Orchestrator.json', 'utf8'));
+const sys = C.presetSystemText(preset);
+assert.ok(sys.includes('<orchestrator>') && sys.includes('<output_format>') && sys.includes('Speed: Steady') && !sys.includes('Slow Burn.') );
+console.log('core tests ok; system prompt chars:', sys.length);
