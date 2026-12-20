@@ -400,7 +400,14 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         parts.push('<player_path_decisions>\n' + lines.join('\n') + '\n</player_path_decisions>');
     }
     if (rejected) {
-        parts.push('<rejected_reply>\nThe player rejected the last reply. It never happened: nothing in it is a fact.\nReason given: ' + (rejected.reason || '(none)') + '\nRejected text:\n' + stripPlot(rejected.text).slice(0, 6000) + '\n</rejected_reply>');
+        // the invalidate button: the rejected attempt is no longer in the chat, so say exactly where the story stands
+        const lines = [`The player rejected, with the invalidate button, the reply that was written in answer to [#${userIndex}]. That attempt is NOT in the transcript and never happened: nothing in it is a fact.`];
+        if (lastReplyIndex >= 0) lines.push(`Last valid reply: [#${lastReplyIndex}]. The player answered it with [#${userIndex}], so [#${lastReplyIndex}] is accepted: record its facts as usual. <state> describes the scene after [#${lastReplyIndex}].`);
+        lines.push(`Last valid player message: [#${userIndex}]. Your job: plan the reply to [#${userIndex}] again, differently.`);
+        lines.push('Set evaluation.last_reply to "rejected": it refers to the rejected attempt below, and the reason becomes a veto and, when the approach was the problem, a tried entry.');
+        lines.push('Reason given by the player: ' + (rejected.reason || '(none)'));
+        lines.push('Rejected attempt:\n' + stripPlot(rejected.text).slice(0, 6000));
+        parts.push('<rejected_reply>\n' + lines.join('\n') + '\n</rejected_reply>');
     }
     parts.push('<transcript>\n' + transcript + '\n</transcript>');
     if (anchor) {
@@ -421,7 +428,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     if (mode === 'replan') {
         parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
     } else {
-        parts.push(`TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '') + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. Reasoning: one line per decision step (what the player did, what the NPC knows and feels, what blocks, the lesson, what the scene offers, the move). The first move that passes the rules is the move: no second option, no draft of the briefing or the JSON in your reasoning. Then write the object once.');
+        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. Reasoning: one line per decision step (what the player did, what the NPC knows and feels, what blocks, the lesson, what the scene offers, the move). The first move that passes the rules is the move: no second option, no draft of the briefing or the JSON in your reasoning. Then write the object once.');
     }
     return parts.join('\n\n');
 }
