@@ -65,7 +65,7 @@ async function lorebookText(chat, upto, contextSize) {
         const lines = [];
         for (let i = upto; i >= 0; i--) { const m = chat[i]; if (m && !m.is_system) lines.push(`${m.name}: ${m.mes}`); }
         const card = cardData();
-        const wi = await c.getWorldInfoPrompt(lines, Number(contextSize) || 8000, true, { personaDescription: card.persona || '', characterDescription: card.description || '', characterPersonality: card.personality || '', characterDepthPrompt: '', scenario: card.scenario || '', creatorNotes: '', trigger: 'normal' });
+        const wi = await withTimeout(c.getWorldInfoPrompt(lines, Number(contextSize) || 8000, true, { personaDescription: card.persona || '', characterDescription: card.description || '', characterPersonality: card.personality || '', characterDepthPrompt: '', scenario: card.scenario || '', creatorNotes: '', trigger: 'normal' }), 8000, 'o lorebook demorou mais de 8s');
         const parts = [wi?.worldInfoString || ''];
         for (const d of wi?.worldInfoDepth ?? []) parts.push(...(d?.entries ?? []));
         return parts.map((x) => String(x || '').trim()).filter(Boolean).join('\n\n');
@@ -73,6 +73,25 @@ async function lorebookText(chat, upto, contextSize) {
         console.warn('[Requiem Orchestrator] lorebook not read:', err);
         return '';
     }
+}
+
+const STALL_MS = 90000;       // no chunk for this long = the provider went silent
+
+function withTimeout(promise, ms, why) {
+    let timer;
+    return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error(why)), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/** Reads a stream chunk by chunk; gives up when the user cancels or the provider stops sending. */
+async function nextChunk(it, signal, waitingFor) {
+    let timer; let onAbort;
+    const stall = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`o modelo ficou ${STALL_MS / 1000}s sem mandar nada (${waitingFor})`)), STALL_MS); });
+    const cancelled = new Promise((_, no) => {
+        onAbort = () => no(Object.assign(new Error('cancelado'), { name: 'AbortError' }));
+        if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try { return await Promise.race([it.next(), stall, cancelled]); }
+    finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
 }
 
 async function callModel(messages, signal) {
@@ -87,14 +106,23 @@ async function callModel(messages, signal) {
     let got = false;
     try {
         liveUpdate({ phase: 'Request enviado. Esperando o primeiro pedaço…' });
-        const res = await send(true);
+        const res = await withTimeout(send(true), STALL_MS, `a API ficou ${STALL_MS / 1000}s sem aceitar o request`);
         if (typeof res !== 'function') return plain(res);
         let content = ''; let reasoning = '';
-        for await (const chunk of res()) {
-            got = true;
-            content = chunk?.text ?? content;
-            reasoning = chunk?.state?.reasoning ?? reasoning;
-            liveUpdate({ phase: content ? 'Escrevendo o JSON…' : 'Pensando…', reasoning, text: content });
+        const it = res()[Symbol.asyncIterator]();
+        try {
+            for (;;) {
+                const step = await nextChunk(it, signal, got ? 'no meio da resposta' : 'antes do primeiro pedaço');
+                if (step.done) break;
+                got = true;
+                content = step.value?.text ?? content;
+                reasoning = step.value?.state?.reasoning ?? reasoning;
+                liveUpdate({ phase: content ? 'Escrevendo o JSON…' : 'Pensando…', reasoning, text: content });
+            }
+        } catch (err) {
+            if (live) Object.assign(live, { reasoning, text: content });     // keep what arrived, for the log
+            try { it.return?.(); } catch { /* the stream is already dead */ }
+            throw err;
         }
         return { content, reasoning };
     } catch (err) {
@@ -156,6 +184,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     const choices = prev ? readChoices(prev.snap.id) : null;
     const base = prev ? prev.snap.state : emptyState();
     const transcript = buildTranscript(chat, upto, Number(settings().historyMessages) || 30, prev ? -1 : prevReplyIndex(chat, upto + 1));
+    setStatus('busy', 'Lendo o lorebook…');
     const lorebook = await lorebookText(chat, upto, contextSize);
     let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: u >= 0 ? prevReplyIndex(chat, u) : upto, userIndex: u, choices, rejected: reject, mode: 'scene' });
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
@@ -368,7 +397,7 @@ function setStatus(kind, text) {
 
 // ---------------------------------------------------------------- live view of the orchestrator call
 
-function cancelRun() { if (running) { userAborted = true; running.abort(); } }
+function cancelRun(source) { if (running) { userAborted = true; live?.events.push({ t: Date.now(), msg: typeof source === 'string' ? source : 'Cancelado pelo botão do painel' }); running.abort(); } }
 
 const runs = [];              // finished runs of this session, newest first (the log)
 const clock = (t) => new Date(t).toLocaleTimeString();
@@ -438,7 +467,7 @@ function liveView() {
         btn('Copiar este log', () => copyText(runText(o)), 'rqo-small'), pre(runText(o)),
     ]));
     return [
-        el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copiar o log', () => copyText(runText(r)), 'rqo-small') : btn('Cancelar', cancelRun, 'rqo-small')]),
+        el('div', { class: 'rqo-between' }, [el('b', { id: 'rqo_live_phase', class: r.error ? 'rqo-bad' : 'rqo-accent', text: r.phase }), r.done ? btn('Copiar o log', () => copyText(runText(r)), 'rqo-small') : btn('Cancelar', () => cancelRun(), 'rqo-small')]),
         el('div', { class: 'rqo-muted', text: `${r.kind} · ${r.info}` }),
         el('b', { text: 'Eventos' }),
         el('pre', { id: 'rqo_live_events', class: 'rqo-pre rqo-live rqo-live-small', text: '' }),
@@ -680,7 +709,7 @@ function init() {
     c.eventSource.on(ev.MESSAGE_RECEIVED, onMessageReceived);
     c.eventSource.on(ev.CHAT_CHANGED, () => { pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'Estado carregado' : 'Sem briefing ainda'); renderPanel(); });
     for (const name of ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED']) if (ev[name]) c.eventSource.on(ev[name], () => renderPanel());
-    if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, cancelRun);
+    if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, () => cancelRun('O SillyTavern parou a geração (botão de stop ou Esc)'));
     if (ev.GENERATION_ENDED) c.eventSource.on(ev.GENERATION_ENDED, () => inject(''));
     if (ev.APP_READY) c.eventSource.on(ev.APP_READY, () => { document.getElementById('rqo_settings')?.remove(); addSettings(); addSendButton(); addWandItems(); });
     console.log('[Requiem Orchestrator] loaded');
