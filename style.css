@@ -5,9 +5,12 @@
 #rqo_panel {
     position: fixed; top: var(--topBarBlockSize, 35px); right: 0; bottom: 0; width: clamp(340px, 38vw, 520px);
     z-index: 3000; display: flex; flex-direction: column;
-    background: var(--SmartThemeBlurTintColor, #1e1e1e); color: var(--SmartThemeBodyColor, #ddd);
+    /* solid base under the theme tints: themes often make the tint colours see-through */
+    background-color: #17171b;
+    background-image: linear-gradient(var(--SmartThemeBlurTintColor, transparent), var(--SmartThemeBlurTintColor, transparent)), linear-gradient(var(--SmartThemeChatTintColor, transparent), var(--SmartThemeChatTintColor, transparent));
+    color: var(--SmartThemeBodyColor, #ddd);
     border-left: 1px solid var(--SmartThemeBorderColor, #444); box-shadow: -4px 0 16px rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(var(--SmartThemeBlurStrength, 10px)); font-size: 0.95em;
+    font-size: 0.95em;
 }
 #rqo_panel.rqo-hidden { display: none; }
 .rqo-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 4px; }
