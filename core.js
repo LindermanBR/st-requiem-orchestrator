@@ -421,7 +421,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     if (mode === 'replan') {
         parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
     } else {
-        parts.push(`TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '') + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. Reason in short notes, under 300 words, without drafting the briefing or the JSON in your reasoning; then write the object once.');
+        parts.push(`TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '') + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. Reasoning: one line per decision step (what the player did, what the NPC knows and feels, what blocks, the lesson, what the scene offers, the move). The first move that passes the rules is the move: no second option, no draft of the briefing or the JSON in your reasoning. Then write the object once.');
     }
     return parts.join('\n\n');
 }

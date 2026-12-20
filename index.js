@@ -158,7 +158,7 @@ async function askOrchestrator(payload, mode, signal) {
             messages.push({ role: 'assistant', content: res.content });
             messages.push({ role: 'user', content: 'That was not usable: ' + first.message + ' Return the complete JSON object only, with no text before or after it.' });
         } else {
-            messages[1] = { role: 'user', content: payload + '\n\nIMPORTANT: your last attempt spent the whole token budget on reasoning and wrote no answer. Reason in under 300 words, then write the JSON object.' };
+            messages[1] = { role: 'user', content: payload + '\n\nIMPORTANT: your last attempt spent the whole token budget on reasoning and wrote no answer. This time write one line per decision step, take the first move that passes the rules, and write the JSON object at once.' };
         }
         res = await callModel(messages, signal);
         if (live) Object.assign(live, { reasoning: res.reasoning, text: res.content });
