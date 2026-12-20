@@ -224,7 +224,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
-        setStatus('ok', 'Briefing ok');
+        setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('pt-BR')}t` : 'Briefing ok');
         return snap;
     } catch (err) {
         liveStop(userAborted ? 'Cancelado por você.' : (err?.message || String(err)));
@@ -477,6 +477,12 @@ function liveTick() {
 }
 
 /** The ST request service returns only text, not the provider's usage numbers: this is a character-based estimate. */
+/** Tokens the model produced in a run (reasoning + answer, every attempt). Estimated from text length. */
+function outTokens(r) {
+    const tk = (x) => Math.round(String(x || '').length / 4);
+    return tk(r.reasoning) + tk(r.text) + r.attempts.reduce((n, a) => n + tk(a.reasoning) + tk(a.text), 0);
+}
+
 function usageText(r) {
     const tk = (x) => Math.round(String(x || '').length / 4);
     const calls = r.attempts.length + 1;

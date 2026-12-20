@@ -172,3 +172,4 @@ assert.deepEqual(core.map((m) => m.mes), ['Greeting.', chat[1].mes, chat[2].mes,
 assert.deepEqual(snapOf(9).pre, { scene: snapOf(7).state.scene, time: snapOf(7).state.time });
 
 console.log('extension tests ok;', calls.length, 'orchestrator calls');
+assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \| \d+s \| [\d.]+t$/);
