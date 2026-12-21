@@ -195,7 +195,16 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         const a = anchorOf(chat, prev);
         if (a) anchor = { ...a, answerIndex: isPureOoc(chat[u].mes) ? lastSceneUser(chat, u) : u };
     }
-    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: reject, anchor, mode: 'scene' });
+    // Invalidating again the reply to the same player message: the plan is rebuilt from the state before that message,
+    // so the earlier rejections would be lost. They are kept in the snapshot and all of them go to the model.
+    const src = u >= 0 ? hash(chat[u].mes) + ':' + (prev ? prev.snap.id : '0') : '';
+    let rejects = null;
+    if (reject) {
+        const before = u >= 0 ? chat[u].extra?.[SNAP_KEY] : null;
+        const same = before && before.src === src;
+        rejects = [...(same && Array.isArray(before.rejects) ? before.rejects : []), { reason: reject.reason || '', text: String(reject.text || '').slice(0, 6000), move: same ? (before.state?.plot?.move || '') : '' }];
+    }
+    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: rejects, anchor, mode: 'scene' });
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
 
     running = new AbortController(); userAborted = false;
@@ -209,7 +218,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         const { state, log } = applyOutput(withChoices, out, upto);
         const snap = {
             v: 1, id: c.uuidv4 ? c.uuidv4() : String(Date.now()) + Math.random(), at: Date.now(), turn: upto,
-            src: u >= 0 ? hash(chat[u].mes) + ':' + (prev ? prev.snap.id : '0') : '',
+            src,
             state, briefing: buildBriefing(state, out), evaluation: out.evaluation ?? null, reasoning, raw, log,
             // what the player had accepted before this plan; a later rejection rebuilds the scene from here
             pre: rejected ? { scene: clone(anchor.scene), time: anchor.time } : { scene: clone(base.scene), time: base.time },
@@ -223,6 +232,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
+        if (rejects) snap.rejects = rejects.map((r, i) => ({ ...r, text: i === rejects.length - 1 ? r.text : r.text.slice(0, 1500) }));
         if (live) snap.stats = { secs: Math.round((live.end - live.start) / 1000), out: outTokens(live), attempts: live.attempts.length + 1 };
         setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : 'Briefing ok');
         return snap;
@@ -519,6 +529,7 @@ function chatLogText() {
         const st = snap.stats;
         out.push('', '', `################ TURN ${turns} · player message #${i}` + (m.extra?.[VOID_KEY] ? ' · VOID' : '') + (st ? ` · ${st.secs}s · ${st.out}t` + (st.attempts > 1 ? ` · ${st.attempts} calls` : '') : '') + ` · ${new Date(snap.at).toLocaleString()} ################`,
             '', '--- PLAYER MESSAGE ---', String(m.mes ?? ''),
+            ...(snap.rejects?.length ? ['', `--- ATTEMPTS AT THIS REPLY THE PLAYER INVALIDATED (${snap.rejects.length}) ---`, ...snap.rejects.map((x, k) => `${k + 1}. reason: ${x.reason || '(none)'}\n   move: ${x.move || '(not saved)'}\n   text: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 600)}`)] : []),
             '', '--- EVALUATION OF THE PREVIOUS REPLY ---', JSON.stringify(snap.evaluation ?? null),
             '', '--- REASONING ---', snap.reasoning || '(none saved)',
             '', '--- ANSWER (JSON) ---', snap.raw || '(none saved)',

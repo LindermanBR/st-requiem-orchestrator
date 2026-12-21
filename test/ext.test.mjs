@@ -171,6 +171,23 @@ assert.ok(!chat[8].extra.requiem_orch_void && !chat[9].extra.requiem_orch_void);
 assert.deepEqual(core.map((m) => m.mes), ['Greeting.', chat[1].mes, chat[2].mes, 'I pull her closer.', 'reply 8', 'I laugh. ((more dialogue please))']);
 assert.deepEqual(snapOf(9).pre, { scene: snapOf(7).state.scene, time: snapOf(7).state.time });
 
+// invalidating the reply to the SAME player message again: every earlier rejection goes along, none is lost
+popupAnswer = 'she fetched a coat';
+nextAnswer = () => answer({ evaluation: { last_reply: 'rejected', reason: 'coat' }, plot: { move: 'Ashley walks home' } });
+[...document.querySelectorAll('#rqo_wand .list-group-item')][0].click(); await new Promise((r) => setTimeout(r, 20));
+popupAnswer = 'she left the party';
+nextAnswer = () => answer({ evaluation: { last_reply: 'rejected', reason: 'left' }, plot: { move: 'Ashley fetches a coat again' } });
+[...document.querySelectorAll('#rqo_wand .list-group-item')][0].click(); await new Promise((r) => setTimeout(r, 20));
+popupAnswer = 'coat again';
+nextAnswer = () => answer({});
+[...document.querySelectorAll('#rqo_wand .list-group-item')][0].click(); await new Promise((r) => setTimeout(r, 20));
+const third = calls[calls.length - 1].messages[1].content;
+for (const k of ['3 attempts', 'REJECTED ATTEMPT 1 of 3', 'she fetched a coat', 'REJECTED ATTEMPT 2 of 3', 'she left the party', 'Its planned move was: Ashley walks home', 'REJECTED ATTEMPT 3 of 3 (the newest)', 'coat again', 'Its planned move was: Ashley fetches a coat again', 'add one veto for EACH reason']) assert.ok(third.includes(k), 'third invalidation carries: ' + k);
+assert.equal(snapOf(9).rejects.length, 3);
+// a new player message starts clean
+chat.push({ name: 'Alec', is_user: true, mes: 'fine.' }); nextAnswer = () => answer({}); await run('normal');
+assert.ok(!calls[calls.length - 1].messages[1].content.includes('<rejected_reply>')); assert.equal(snapOf(11).rejects, undefined);
+
 // full chat log: one file with every turn, built from the snapshots in the messages
 let dl = null;
 window.URL.createObjectURL = (b) => { dl = b; return 'blob:x'; }; window.URL.revokeObjectURL = () => {};
@@ -181,6 +198,7 @@ assert.ok(dl, 'a file was offered for download');
 const full = await dl.text();
 for (const k of ['TURN 1', '--- PLAYER MESSAGE ---', '--- REASONING ---', '--- ANSWER (JSON) ---', '--- FINAL BRIEFING ---', '--- STORYTELLER REPLY', 'STATE AFTER THE LAST TURN', 'I pull her closer.', ' · VOID']) assert.ok(full.includes(k), 'full log has ' + k);
 assert.match(full, /TURN \d+ · player message #9 · \d+s · [\d.]+t/);
+assert.ok(full.includes('INVALIDATED (3)') && full.includes('1. reason: she fetched a coat'), 'full log lists the invalidated attempts');
 
 console.log('extension tests ok;', calls.length, 'orchestrator calls');
 assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \| \d+s \| [\d.]+t$/);

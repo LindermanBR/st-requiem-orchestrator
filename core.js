@@ -400,13 +400,29 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         parts.push('<player_path_decisions>\n' + lines.join('\n') + '\n</player_path_decisions>');
     }
     if (rejected) {
-        // the invalidate button: the rejected attempt is no longer in the chat, so say exactly where the story stands
-        const lines = [`The player rejected, with the invalidate button, the reply that was written in answer to [#${userIndex}]. That attempt is NOT in the transcript and never happened: nothing in it is a fact.`];
+        // the invalidate button: no rejected attempt is in the chat any more, so say exactly where the story stands.
+        // Every attempt the player rejected for this same message is listed: a new plan repeating any of them is the worst outcome.
+        const list = Array.isArray(rejected) ? rejected : [rejected];
+        const n = list.length;
+        const lines = [n > 1
+            ? `The player has rejected, with the invalidate button, ${n} attempts at the reply to [#${userIndex}]. None of them is in the transcript and none ever happened: nothing in them is a fact.`
+            : `The player rejected, with the invalidate button, the reply that was written in answer to [#${userIndex}]. That attempt is NOT in the transcript and never happened: nothing in it is a fact.`];
         if (lastReplyIndex >= 0) lines.push(`Last valid reply: [#${lastReplyIndex}]. The player answered it with [#${userIndex}], so [#${lastReplyIndex}] is accepted: record its facts as usual. <state> describes the scene after [#${lastReplyIndex}].`);
         lines.push(`Last valid player message: [#${userIndex}]. Your job: plan the reply to [#${userIndex}] again, differently.`);
-        lines.push('Set evaluation.last_reply to "rejected": it refers to the rejected attempt below, and the reason becomes a veto and, when the approach was the problem, a tried entry.');
-        lines.push('Reason given by the player: ' + (rejected.reason || '(none)'));
-        lines.push('Rejected attempt:\n' + stripPlot(rejected.text).slice(0, 6000));
+        lines.push('Set evaluation.last_reply to "rejected": it refers to the newest rejected attempt.');
+        if (n > 1) {
+            lines.push(`ALL ${n} rejections are in force at once, the oldest as much as the newest. <state> was rebuilt from before these attempts, so it holds none of their vetoes: add one veto for EACH reason below, and a tried entry for each move whose approach was the problem.`);
+            lines.push('The new move must be none of the rejected moves and no variant of one: going back to an earlier rejected move because the newest one was refused is the same failure again. When the rejected moves share one idea (all of them leave, all of them fetch something, all of them cover up), that idea is what the player refuses: plan from a different idea.');
+        } else {
+            lines.push('The reason becomes a veto and, when the approach was the problem, a tried entry.');
+        }
+        list.forEach((r, i) => {
+            const newest = i === n - 1;
+            lines.push('', n > 1 ? `REJECTED ATTEMPT ${i + 1} of ${n}${newest ? ' (the newest)' : ''}` : 'REJECTED ATTEMPT');
+            lines.push('Reason given by the player: ' + (r.reason || '(none given)'));
+            if (r.move) lines.push('Its planned move was: ' + r.move);
+            lines.push('Its text:\n' + stripPlot(r.text || '').slice(0, newest ? 6000 : 1500));
+        });
         parts.push('<rejected_reply>\n' + lines.join('\n') + '\n</rejected_reply>');
     }
     parts.push('<transcript>\n' + transcript + '\n</transcript>');
