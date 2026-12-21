@@ -103,3 +103,13 @@ console.log('core tests ok; system prompt chars:', sys.length);
     if (f.includes(core.REASONING_FREE) || !f.includes('<reasoning_form>')) throw new Error('form instruction missing');
     console.log('reasoning form switch ok');
 }
+
+// the manifest is what SillyTavern loads the extension by: it must parse and name files that exist
+{
+    const fs = await import('node:fs');
+    const m = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+    for (const k of ['display_name', 'js', 'version']) if (!m[k]) throw new Error('manifest.json: missing ' + k);
+    for (const k of ['js', 'css']) if (m[k] && !fs.existsSync(new URL('../' + m[k], import.meta.url))) throw new Error('manifest.json: file not found: ' + m[k]);
+    if (!/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('manifest.json: bad version');
+    console.log('manifest ok', m.version);
+}
