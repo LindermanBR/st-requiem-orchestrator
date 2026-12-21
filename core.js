@@ -115,6 +115,13 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
                 state.facts.push({ id: 'f' + String(state.nextFact++).padStart(3, '0'), text, kind: str(c.kind, 30) || 'fact', known_by: list(c.known_by).map((x) => str(x, 60)).filter(Boolean), turn });
                 break;
             }
+            case 'said_again': {
+                // the player's character repeated a point already on file: the reply before it did not answer it
+                const f = state.facts.find((x) => x.id === c.id && x.kind === 'stance');
+                if (!f) { log.push('said_again: no stance with id ' + c.id); break; }
+                if (f.againTurn !== turn) { f.times = (f.times || 1) + 1; f.againTurn = turn; }
+                break;
+            }
             case 'update_fact': {
                 const f = state.facts.find((x) => x.id === c.id);
                 if (!f) { log.push('update_fact: unknown id ' + c.id); break; }
@@ -385,7 +392,7 @@ export function stateForModel(state) {
     const s = clone(state);
     delete s.nextFact;
     s.now = timeLabel(state) || 'not set yet';
-    s.facts = s.facts.map((f) => ({ id: f.id, text: f.text, kind: f.kind, known_by: f.known_by, ...(f.locked ? { locked_by_player: true } : {}) }));
+    s.facts = s.facts.map((f) => ({ id: f.id, text: f.text, kind: f.kind, known_by: f.known_by, ...(f.times > 1 ? { said_times: f.times } : {}), ...(f.locked ? { locked_by_player: true } : {}) }));
     return s;
 }
 
@@ -428,6 +435,11 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
             lines.push('Its text:\n' + stripPlot(r.text || '').slice(0, newest ? 6000 : 1500));
         });
         parts.push('<rejected_reply>\n' + lines.join('\n') + '\n</rejected_reply>');
+    }
+    const stances = (state.facts || []).filter((f) => f.kind === 'stance');
+    if (stances.length) {
+        parts.push('<said_by_player_character>\nWhat ' + (card.userName || 'the player character') + ' has already said OUT LOUD about what they want, refuse or mean. Every NPC who was there heard it and remembers it. A point marked "said N times" was repeated because a reply did not answer it.\n'
+            + stances.map((f) => `${f.id}: ${f.text}` + (f.times > 1 ? ` (said ${f.times} times)` : '')).join('\n') + '\n</said_by_player_character>');
     }
     parts.push('<transcript>\n' + transcript + '\n</transcript>');
     if (anchor) {
@@ -474,6 +486,11 @@ export function buildBriefing(state, out) {
     if (state.scene.physics) lines.push('POSITIONS: ' + state.scene.physics);
     lines.push('');
     lines.push(str(out.briefing, 8000));
+    const said = state.facts.filter((f) => f.kind === 'stance');
+    if (said.length) {
+        lines.push(''); lines.push('ALREADY SAID OUT LOUD BY THE PLAYER CHARACTER (the NPCs heard it and remember it; no NPC speaks or acts as if it had not been said)');
+        for (const f of said) lines.push('- ' + f.text + (f.times > 1 ? ` (said ${f.times} times)` : ''));
+    }
     if (state.directives.length) { lines.push(''); lines.push('STANDING PLAYER DIRECTIVES'); for (const d of state.directives) lines.push('- ' + d.text); }
     const never = [...state.vetoes.map((v) => v.text), ...state.plot.denied.map((d) => d.text + (d.reason ? ' (' + d.reason + ')' : ''))];
     if (never.length) { lines.push(''); lines.push('NEVER IN THIS REPLY'); for (const n of never) lines.push('- ' + n); }

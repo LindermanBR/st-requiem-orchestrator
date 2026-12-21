@@ -73,6 +73,18 @@ import { readFileSync } from 'node:fs';
 const preset = JSON.parse(readFileSync(process.env.REQUIEM_ORCH_PRESET || '../../../requiem/Requiem Orchestrator.json', 'utf8'));
 const sys = C.presetSystemText(preset);
 assert.ok(sys.includes('<orchestrator>') && sys.includes('<output_format>') && sys.includes('Speed: Steady') && !sys.includes('Slow Burn.') );
+
+// what the player character said out loud is kept as "stance" facts, counted when repeated, and shown to both models
+{
+  let s2 = C.emptyState();
+  s2 = C.applyOutput(s2, { changes: [{ op: 'add_fact', kind: 'stance', text: 'Will not date a woman who shows her body to a crowd', known_by: ['Ashley'] }] }, 3).state;
+  const id = s2.facts[0].id;
+  s2 = C.applyOutput(s2, { changes: [{ op: 'said_again', id }, { op: 'said_again', id }] }, 5).state;
+  assert.equal(s2.facts[0].times, 2);
+  const p2 = C.buildUserPayload({ card: { charName: 'Ashley', userName: 'Alec', description: 'd' }, state: s2, isFirst: false, transcript: 't', lastReplyIndex: 0, userIndex: 1, mode: 'scene' });
+  assert.ok(p2.includes('<said_by_player_character>') && p2.includes('(said 2 times)') && p2.indexOf('<said_by_player_character>') < p2.indexOf('<transcript>'));
+  assert.ok(C.buildBriefing(s2, { mode: 'scene', briefing: 'x' }).includes('ALREADY SAID OUT LOUD BY THE PLAYER CHARACTER'));
+}
 console.log('core tests ok; system prompt chars:', sys.length);
 // vetoes carry a scope; the model drops a scene veto when the story leaves that situation
 {
