@@ -5,7 +5,7 @@
 import {
     SNAP_KEY, VOID_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
-    timeLabel, DEFAULT_SYSTEM,
+    timeLabel, DEFAULT_SYSTEM, palette,
 } from './core.js';
 
 const EXT = 'requiem_orchestrator';
@@ -220,7 +220,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         const rejected = !!anchor && out?.evaluation?.last_reply === 'rejected';
         if (rejected) { withChoices.scene = clone(anchor.scene); withChoices.time = anchor.time; }
         const playerRules = !!rejects || !!choices || (u >= 0 && hasOoc(chat[u].mes));
-        if (out && typeof out === 'object') out.player = c.name1 || '';
+        if (out && typeof out === 'object') { out.player = c.name1 || ''; out.palette = settings().colors; }
         const { state, log } = applyOutput(withChoices, out, upto, { playerRules });
         const snap = {
             v: 1, id: c.uuidv4 ? c.uuidv4() : String(Date.now()) + Math.random(), at: Date.now(), turn: upto,
@@ -347,6 +347,18 @@ async function mutate(fn) {
     const cur = current();
     if (!cur) return;
     fn(cur.snap.state);
+    await ctx().saveChat?.();
+    renderPanel();
+}
+
+/** The player picked another color for a character of this chat: the state and the briefing on file both get it. */
+async function recolor(name, hex) {
+    const cur = current();
+    if (!cur) return;
+    const old = cur.snap.state.colors?.[name];
+    cur.snap.state.colors = { ...(cur.snap.state.colors || {}), [name]: hex };
+    if (old && cur.snap.briefing) cur.snap.briefing = cur.snap.briefing.split('- ' + name + ': ' + old).join('- ' + name + ': ' + hex);
+    if (pendingSnap?.id === cur.snap.id) pendingSnap = clone(cur.snap);
     await ctx().saveChat?.();
     renderPanel();
 }
@@ -663,6 +675,10 @@ function tabEstado(st) {
         ]),
         st.scene.physics && card([label('Positions'), el('div', { text: st.scene.physics })]),
         card([label('Goals'), row('Story:', st.goals.story), ...st.goals.npcs.map((n) => row(n.npc + ':', n.goal + (n.stance ? ' · ' + n.stance : ''))), row('Current stage:', st.goals.stage), row('Next:', st.goals.next)]),
+        Object.keys(st.colors || {}).length ? card([label('Dialogue colors in this chat'), ...Object.entries(st.colors).map(([name, hex]) => {
+            const inp = el('input', { type: 'color', 'aria-label': 'Color of ' + name, onchange: (e) => recolor(name, String(e.target.value).toUpperCase()) }); inp.value = String(hex).toLowerCase();
+            return el('div', { class: 'rqo-row' }, [inp, el('span', { text: ' ' + name + '  ' }), el('span', { class: 'rqo-muted', text: hex })]);
+        }), el('div', { class: 'rqo-muted', text: 'Changes the color from the next reply on. Lines already written keep the old one.' })]) : null,
         st.relationship.length ? card([label('Relationship'), ...st.relationship.map((r) => row(r.npc + ':', r.value))]) : null,
         card([label('Timeline'), ...(st.timeline.length ? st.timeline.map((t) => el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Day ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })])) : [el('div', { class: 'rqo-muted', text: 'empty' })])]),
     ];
@@ -816,6 +832,15 @@ function addSettings() {
         check('rqo_stream', 'stream', 'Show the reasoning live in the panel (streaming)'),
         check('rqo_auto', 'autoOpen', 'Open the panel automatically while the orchestrator thinks'),
         check('rqo_reuse', 'reuseOnSwipe', 'On swipe, reuse the briefing (does not pay for the orchestrator again)'),
+        el('div', { class: 'rqo-field' }, [
+            el('b', { text: 'Dialogue colors' }),
+            el('div', { class: 'rqo-muted', text: 'Color 1 goes to the first woman (or man) who speaks in a chat, color 2 to the second, and so on. A character keeps its color for the whole chat; change one already in use in the panel, tab State.' }),
+            ...['f', 'm'].map((g) => el('div', { class: 'rqo-row' }, [
+                el('span', { text: g === 'f' ? 'Women' : 'Men' }),
+                ...palette(s.colors)[g].map((hex, k) => { const inp = el('input', { type: 'color', id: `rqo_color_${g}${k + 1}`, title: `${g === 'f' ? 'Female' : 'Male'} ${k + 1}`, 'aria-label': `${g === 'f' ? 'Female' : 'Male'} color ${k + 1}`, onchange: (e) => { const cur = palette(s.colors); cur[g][k] = String(e.target.value).toUpperCase(); s.colors = cur; saveSettings(); } }); inp.value = hex.toLowerCase(); return inp; }),
+            ])),
+            btn('Reset the colors', () => { delete s.colors; saveSettings(); document.getElementById('rqo_settings')?.remove(); addSettings(); }, 'rqo-small'),
+        ]),
         btn('Reload the profile and preset lists', () => { document.getElementById('rqo_settings')?.remove(); addSettings(); }),
     ]);
     host.append(el('div', { id: 'rqo_settings' }, [el('div', { class: 'inline-drawer' }, [

@@ -128,22 +128,27 @@ console.log('core tests ok; system prompt chars:', sys.length);
     console.log('ok scene veto leaves with the place');
 }
 
-// 0.8.0: colours are drawn by the code, per gender, never the player's, and stay
+// 0.8.1: colours go out in the order of the player's list, per gender, never to the player, and stay
 {
     let st = C.emptyState();
-    const seq = [0.99, 0.0, 0.5]; let k = 0;
-    C.assignColors(st, [{ name: 'Ashley', gender: 'female' }, { name: 'Brad', gender: 'm' }, { name: 'Alec', gender: 'm' }, { name: 'Fog', gender: '' }], { skip: ['Alec'], random: () => seq[k++ % seq.length] });
-    assert.equal(st.colors.Ashley, C.COLORS.f[4]); assert.equal(st.colors.Brad, C.COLORS.m[0]);
+    C.assignColors(st, [{ name: 'Ashley', gender: 'female' }, { name: 'Brad', gender: 'm' }, { name: 'Alec', gender: 'm' }, { name: 'Fog', gender: '' }], { skip: ['Alec'] });
+    assert.equal(st.colors.Ashley, C.COLORS.f[0]); assert.equal(st.colors.Brad, C.COLORS.m[0]);
     assert.ok(!('Alec' in st.colors) && !('Fog' in st.colors));
-    const before = { ...st.colors };
-    C.assignColors(st, [{ name: 'ashley', gender: 'f' }, { name: 'Maddie', gender: 'f' }], { random: () => 0.99 });
-    assert.equal(st.colors.Ashley, before.Ashley); assert.ok(!('ashley' in st.colors));
-    assert.equal(st.colors.Maddie, C.COLORS.f[3], 'a taken colour is not drawn again while a free one remains');
+    C.assignColors(st, [{ name: 'ashley', gender: 'f' }, { name: 'Maddie', gender: 'f' }]);
+    assert.ok(!('ashley' in st.colors)); assert.equal(st.colors.Maddie, C.COLORS.f[1], 'the second woman gets colour 2');
+    const own = C.assignColors(C.emptyState(), [{ name: 'A', gender: 'f' }, { name: 'B', gender: 'f' }], { colors: { f: ['#112233', 'oops'] } });
+    assert.equal(own.colors.A, '#112233'); assert.equal(own.colors.B, C.COLORS.f[1], 'a broken slot falls back to the default');
     const b = C.buildBriefing(st, { briefing: 'x' });
-    assert.ok(b.includes('DIALOGUE COLORS') && b.includes('- Ashley: ' + before.Ashley));
+    assert.ok(b.includes('DIALOGUE COLORS') && b.includes('- Ashley: ' + C.COLORS.f[0]));
     for (const h of [...C.COLORS.f, ...C.COLORS.m]) assert.ok(!['#56B4E9', '#B0BEC5', '#F0E442', '#E69F00'].includes(h));
     assert.ok(!('colors' in C.stateForModel(st)));
     console.log('ok colours');
+}
+// 0.8.1: set_goal written as {"op":"set_goal","story":"..."} still lands
+{
+    const st = C.applyOutput(C.emptyState(), { changes: [{ op: 'set_goal', story: 'S' }, { op: 'set_goal', stage: 'T' }, { op: 'set_goal', field: 'next', value: 'N' }] }, 1).state;
+    assert.deepEqual([st.goals.story, st.goals.stage, st.goals.next], ['S', 'T', 'N']);
+    console.log('ok set_goal shapes');
 }
 // 0.8.0: a denied path holds for one reply; "never" makes it a story veto
 {

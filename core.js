@@ -102,7 +102,7 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
         if (Array.isArray(out.scene.present)) state.scene.present = out.scene.present.map((x) => str(x, 60)).filter(Boolean).slice(0, 12);
         if (out.scene.physics != null) state.scene.physics = str(out.scene.physics, 400);
     }
-    assignColors(state, out.cast, { skip: [out.player] });
+    assignColors(state, out.cast, { skip: [out.player], colors: out.palette });
     // a scene veto corrects one situation: it goes when the story leaves the place it was given in
     if (state.scene.location) state.vetoes = state.vetoes.filter((v) => v.scope !== 'scene' || !v.where || !leftPlace(v.where, state.scene.location));
 
@@ -180,8 +180,11 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
                 break;
             }
             case 'set_goal': {
+                // some models write {"op":"set_goal","story":"..."} instead of field + value: the meaning is the same
                 const field = str(c.field, 20);
+                const direct = ['story', 'stage', 'next'].filter((k) => typeof c[k] === 'string' && c[k].trim());
                 if (['story', 'stage', 'next'].includes(field)) state.goals[field] = str(c.value, 300);
+                else if (direct.length) for (const k of direct) state.goals[k] = str(c[k], 300);
                 else log.push('set_goal: unknown field ' + field);
                 break;
             }
@@ -241,27 +244,35 @@ export function leftPlace(was, now) {
     return kept / a.size < 0.5;
 }
 
-// Dialogue colours. The code draws them, so the pick is really random and never changes during a chat.
-// No blue (the player's own), no grey (narration), no yellow (thoughts).
+// Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
+// The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 export const COLORS = {
-    f: ['#FFA3C4', '#F0469B', '#E070E8', '#9F7BFF', '#DCC6FF'],
+    f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
     m: ['#E5484D', '#D98245', '#A9C23F', '#3DBE6C', '#1FA8A0'],
 };
 const genderOf = (g) => { const t = String(g || '').trim().toLowerCase(); return /^(f|w|female|woman|girl)/.test(t) ? 'f' : /^(m|male|man|boy)/.test(t) ? 'm' : ''; };
+const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(String(h || ''));
+/** The lists in use: the player's own where valid, the default in each empty or broken slot. */
+export function palette(custom) {
+    const out = {};
+    for (const g of ['f', 'm']) out[g] = COLORS[g].map((d, i) => (hexOk(custom?.[g]?.[i]) ? String(custom[g][i]).toUpperCase() : d));
+    return out;
+}
 
-/** Gives a colour to every speaker of `cast` that has none yet: a free one of their gender list, drawn at random. */
-export function assignColors(state, cast, { skip = [], random = Math.random } = {}) {
+/** Gives a colour to every speaker of `cast` that has none yet: the first one of their gender list that nobody has,
+ *  in the order of the list. Colour 1 goes to the first woman who speaks, colour 2 to the second, and so on. */
+export function assignColors(state, cast, { skip = [], colors = null } = {}) {
     if (!state.colors || typeof state.colors !== 'object') state.colors = {};
+    const lists = palette(colors);
     const skipped = new Set(skip.map((x) => String(x || '').toLowerCase()));
     for (const who of list(cast)) {
         const name = str(typeof who === 'string' ? who : who?.name, 60);
         const g = genderOf(typeof who === 'string' ? '' : who?.gender);
         if (!name || !g || skipped.has(name.toLowerCase())) continue;
         if (Object.keys(state.colors).some((k) => k.toLowerCase() === name.toLowerCase())) continue;
-        const taken = new Set(Object.values(state.colors));
-        const free = COLORS[g].filter((h) => !taken.has(h));
-        const pool = free.length ? free : COLORS[g];
-        state.colors[name] = pool[Math.floor(random() * pool.length) % pool.length];
+        const taken = new Set(Object.values(state.colors).map((h) => String(h).toUpperCase()));
+        const used = Object.keys(state.colors).length;
+        state.colors[name] = lists[g].find((h) => !taken.has(h)) || lists[g][used % lists[g].length];
     }
     return state;
 }

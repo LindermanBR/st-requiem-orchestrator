@@ -41,6 +41,9 @@ const answer = (o) => JSON.stringify({ mode: 'scene', evaluation: { last_reply: 
 
 // UI exists
 assert.ok(document.getElementById('rqo_button') && document.getElementById('rqo_wand') && document.getElementById('rqo_settings') && document.getElementById('rqo_panel'));
+// 0.8.1: the settings carry five colour pickers per gender
+assert.equal(document.querySelectorAll('#rqo_settings input[type=color]').length, 10);
+assert.equal(document.getElementById('rqo_color_f1').value, '#9f7bff');
 assert.equal(document.querySelectorAll('#rqo_profile option').length, 2);
 
 // turn 1: player message -> orchestrator -> briefing injected -> snapshot on both messages
