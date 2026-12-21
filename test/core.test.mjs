@@ -113,3 +113,17 @@ console.log('core tests ok; system prompt chars:', sys.length);
     if (!/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('manifest.json: bad version');
     console.log('manifest ok', m.version);
 }
+
+// 0.7.0: a scene veto leaves with the place; a reworded place is the same place
+{
+    assert.equal(C.leftPlace('Alpha house - hallway past the stairs', 'Alpha house - hallway past the stairs, corridor mouth'), false);
+    assert.equal(C.leftPlace('Alpha house - hallway past the stairs, corridor mouth', 'Alpha house - front porch'), true);
+    let st = C.emptyState(); st.scene.location = 'Alpha house - hallway past the stairs';
+    st = C.applyOutput(st, { scene: { location: 'Alpha house - hallway past the stairs' }, changes: [{ op: 'add_veto', text: 'no easy win', scope: 'scene' }, { op: 'add_veto', text: 'never X', scope: 'story' }] }, 1, { playerRules: true }).state;
+    assert.equal(st.vetoes.length, 2);
+    st = C.applyOutput(st, { scene: { location: 'Alpha house - hallway past the stairs, corridor mouth' }, changes: [] }, 2, { playerRules: false }).state;
+    assert.equal(st.vetoes.length, 2);
+    st = C.applyOutput(st, { scene: { location: 'Alpha house - grey car, dark parking row' }, changes: [] }, 3, { playerRules: false }).state;
+    assert.deepEqual(st.vetoes.map((v) => v.text), ['never X']);
+    console.log('ok scene veto leaves with the place');
+}

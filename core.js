@@ -102,7 +102,9 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
         if (Array.isArray(out.scene.present)) state.scene.present = out.scene.present.map((x) => str(x, 60)).filter(Boolean).slice(0, 12);
         if (out.scene.physics != null) state.scene.physics = str(out.scene.physics, 400);
     }
-    if (before && state.scene.location && before !== state.scene.location) state.plot.denied = [];
+    if (before && state.scene.location && leftPlace(before, state.scene.location)) state.plot.denied = [];
+    // a scene veto corrects one situation: it goes when the story leaves the place it was given in
+    if (state.scene.location) state.vetoes = state.vetoes.filter((v) => v.scope !== 'scene' || !v.where || !leftPlace(v.where, state.scene.location));
 
     for (const raw of list(out.changes)) {
         if (!raw || typeof raw !== 'object') continue;
@@ -227,6 +229,16 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
     while (state.facts.length > LIMITS.facts) { const i = state.facts.findIndex((f) => !f.locked); state.facts.splice(i < 0 ? 0 : i, 1); }
     for (const k of ['tried', 'working', 'timeline', 'directives', 'vetoes']) while (state[k].length > LIMITS[k]) state[k].shift();
     return { state, log };
+}
+
+/** True when `now` names another place than `was`. Models reword the same place every turn ("hallway" -> "hallway, corridor mouth"),
+ *  so the places are compared by their words: the story left when under half of the old place's words are still there. */
+export function leftPlace(was, now) {
+    const words = (t) => new Set(String(t || '').toLowerCase().split(/[^a-z0-9\u00c0-\u024f]+/).filter((w) => w.length > 2));
+    const a = words(was); const b = words(now);
+    if (!a.size || !b.size) return false;
+    let kept = 0; for (const w of a) if (b.has(w)) kept++;
+    return kept / a.size < 0.5;
 }
 
 // The player's decisions on the forecast become data the code keeps, whatever the model does.

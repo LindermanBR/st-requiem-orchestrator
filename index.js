@@ -184,7 +184,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     const chat = c.chat;
     const upto = u >= 0 ? u : chat.length - 1;
     const prev = findSnapshot(chat, u >= 0 ? u : chat.length);
-    const choices = prev ? readChoices(prev.snap.id) : null;
+    let choices = prev ? readChoices(prev.snap.id) : null;
     const base = prev ? prev.snap.state : emptyState();
     const transcript = buildTranscript(chat, upto, Number(settings().historyMessages) || 30, prev ? -1 : prevReplyIndex(chat, upto + 1));
     setStatus('busy', 'Reading the lorebook…');
@@ -204,6 +204,8 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     if (reject) {
         const before = u >= 0 ? chat[u].extra?.[SNAP_KEY] : null;
         const same = before && before.src === src;
+        // the player's path decisions were used up by the attempt they now reject: they still stand for the new plan
+        if (!choices && same && before.choices) choices = clone(before.choices);
         rejects = [...(same && Array.isArray(before.rejects) ? before.rejects : []), { reason: reject.reason || '', text: String(reject.text || '').slice(0, 6000), move: same ? (before.state?.plot?.move || '') : '' }];
     }
     let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: rejects, anchor, mode: 'scene' });
@@ -232,11 +234,17 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
             if (isPureOoc(chat[u].mes)) { chat[u].extra = chat[u].extra || {}; chat[u].extra[VOID_KEY] = true; marked.push(u); }
             live?.events.push({ t: Date.now(), msg: 'Reply rejected by OOC: messages ' + marked.map((i) => '#' + i).join(' and ') + ' voided. The scene went back to the last accepted reply.' });
         }
-        if (choices) { delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
+        if (choices) { snap.choices = { sel: [...(choices.sel || [])], neg: { ...(choices.neg || {}) }, custom: choices.custom || '' }; delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
         if (rejects) snap.rejects = rejects.map((r, i) => ({ ...r, text: i === rejects.length - 1 ? r.text : r.text.slice(0, 1500) }));
-        if (live) snap.stats = { secs: Math.round((live.end - live.start) / 1000), out: outTokens(live), attempts: live.attempts.length + 1 };
+        if (live) {
+            const prof = profiles().find((x) => x.id === settings().profileId);
+            const tk = (x) => Math.round(String(x || '').length / 4);
+            snap.stats = { secs: Math.round((live.end - live.start) / 1000), out: outTokens(live), attempts: live.attempts.length + 1,
+                profile: prof?.name || '', model: prof?.model || '', preset: settings().presetName || '',
+                in: tk(live.system) + tk(live.payload), reasoning: tk(live.reasoning) + live.attempts.reduce((n, a) => n + tk(a.reasoning), 0) };
+        }
         setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : 'Briefing ok');
         return snap;
     } catch (err) {
@@ -530,7 +538,13 @@ function chatLogText() {
         turns++; last = snap;
         let r = -1; for (let j = i + 1; j < chat.length; j++) { if (chat[j].is_user) break; if (!chat[j].is_system) { r = j; break; } }
         const st = snap.stats;
+        const rm = r >= 0 ? chat[r] : null;
+        const secs = (a, b) => { const d = (new Date(b) - new Date(a)) / 1000; return Number.isFinite(d) && d >= 0 ? Math.round(d) + 's' : '?'; };
+        const orchLine = st ? `ORCHESTRATOR: ${st.profile || '(profile not saved)'}${st.model ? ' (' + st.model + ')' : ''}${st.preset ? ' · preset ' + st.preset : ''} · ${st.secs}s · input ~${st.in ?? '?'}t · reasoning ~${st.reasoning ?? '?'}t · answer ~${st.in != null ? st.out - (st.reasoning || 0) : '?'}t · output total ~${st.out}t · ${st.attempts} call${st.attempts > 1 ? 's' : ''} (tokens estimated from text length)` : 'ORCHESTRATOR: (no stats saved)';
+        const storyLine = rm ? `STORYTELLER: ${rm.extra?.model || '(model not saved)'}${rm.extra?.api ? ' via ' + rm.extra.api : ''} · whole turn ${secs(rm.gen_started, rm.gen_finished)} (orchestrator included) · reply ${rm.extra?.token_count ?? '?'}t` : 'STORYTELLER: (no reply in the chat)';
         out.push('', '', `################ TURN ${turns} · player message #${i}` + (m.extra?.[VOID_KEY] ? ' · VOID' : '') + (st ? ` · ${st.secs}s · ${st.out}t` + (st.attempts > 1 ? ` · ${st.attempts} calls` : '') : '') + ` · ${new Date(snap.at).toLocaleString()} ################`,
+            orchLine, storyLine,
+            ...(snap.choices && (snap.choices.sel?.length || Object.keys(snap.choices.neg || {}).length || snap.choices.custom) ? ['', '--- PLAYER PATH DECISIONS ---', `chosen: ${(snap.choices.sel || []).join(', ') || '(none)'} | denied: ${Object.entries(snap.choices.neg || {}).map(([k, v]) => k + (v ? ' (' + v + ')' : '')).join(', ') || '(none)'} | custom: ${snap.choices.custom || '(none)'}`] : []),
             '', '--- PLAYER MESSAGE ---', String(m.mes ?? ''),
             ...(snap.rejects?.length ? ['', `--- ATTEMPTS AT THIS REPLY THE PLAYER INVALIDATED (${snap.rejects.length}) ---`, ...snap.rejects.map((x, k) => `${k + 1}. reason: ${x.reason || '(none)'}\n   move: ${x.move || '(not saved)'}\n   text: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 600)}`)] : []),
             '', '--- EVALUATION OF THE PREVIOUS REPLY ---', JSON.stringify(snap.evaluation ?? null),

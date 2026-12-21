@@ -90,6 +90,7 @@ nextAnswer = () => answer({ evaluation: { last_reply: 'rejected', reason: 'sofa'
 await new Promise((r) => setTimeout(r, 20));
 assert.equal(calls.length, 3);
 assert.ok(calls[2].messages[1].content.includes('<rejected_reply>') && calls[2].messages[1].content.includes('she invented a sofa') && calls[2].messages[1].content.includes('reply 4'));
+assert.ok(calls[2].messages[1].content.includes('CHOSEN B: Admit') && calls[2].messages[1].content.includes('DENIED A: Dance'), 'the path decisions of the invalidated attempt still reach the new plan');
 assert.equal(chat.length, 5);
 
 failStream = true;   // streaming unsupported -> falls back to a plain request
@@ -206,6 +207,7 @@ assert.ok(dl, 'a file was offered for download');
 const full = await dl.text();
 for (const k of ['TURN 1', '--- PLAYER MESSAGE ---', '--- REASONING ---', '--- ANSWER (JSON) ---', '--- FINAL BRIEFING ---', '--- STORYTELLER REPLY', 'STATE AFTER THE LAST TURN', 'I pull her closer.', ' · VOID']) assert.ok(full.includes(k), 'full log has ' + k);
 assert.match(full, /TURN \d+ · player message #9 · \d+s · [\d.]+t/);
+assert.ok(full.includes('ORCHESTRATOR: ') && full.includes('STORYTELLER: ') && full.includes('reasoning ~'), 'full log names the models and the tokens of each turn');
 assert.ok(full.includes('INVALIDATED (3)') && full.includes('1. reason: she fetched a coat'), 'full log lists the invalidated attempts');
 
 console.log('extension tests ok;', calls.length, 'orchestrator calls');
