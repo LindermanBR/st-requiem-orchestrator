@@ -67,7 +67,7 @@ assert.ok(!document.getElementById('rqo_panel').classList.contains('rqo-hidden')
 for (let i = 0; i < 7; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();
 const click = (text, n = 0) => [...document.querySelectorAll('#rqo_body button')].filter((b) => b.textContent === text)[n].click();
-click('Choose', 1); click('Deny', 0);
+click('Choose', 1); click('Not now', 0);
 const ta = document.querySelector('#rqo_body textarea[aria-label]'); ta.value = 'never in front of friends'; ta.dispatchEvent(new dom.window.Event('input'));
 assert.ok(document.getElementById('rqo_plan').textContent.startsWith('follow B. Denied: A'));
 assert.deepEqual(meta.requiem_orch_choices.sel, ['B']);

@@ -15,7 +15,7 @@ export function emptyState() {
         relationship: [],
         facts: [], nextFact: 1,
         tried: [], working: [],
-        directives: [], vetoes: [],
+        directives: [], vetoes: [], colors: {},
         timeline: [],
         plot: { blocking: '', approach: '', move: '', paths: [], suggested: [], reason: '', denied: [] },
     };
@@ -102,7 +102,7 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
         if (Array.isArray(out.scene.present)) state.scene.present = out.scene.present.map((x) => str(x, 60)).filter(Boolean).slice(0, 12);
         if (out.scene.physics != null) state.scene.physics = str(out.scene.physics, 400);
     }
-    if (before && state.scene.location && leftPlace(before, state.scene.location)) state.plot.denied = [];
+    assignColors(state, out.cast, { skip: [out.player] });
     // a scene veto corrects one situation: it goes when the story leaves the place it was given in
     if (state.scene.location) state.vetoes = state.vetoes.filter((v) => v.scope !== 'scene' || !v.where || !leftPlace(v.where, state.scene.location));
 
@@ -241,11 +241,45 @@ export function leftPlace(was, now) {
     return kept / a.size < 0.5;
 }
 
+// Dialogue colours. The code draws them, so the pick is really random and never changes during a chat.
+// No blue (the player's own), no grey (narration), no yellow (thoughts).
+export const COLORS = {
+    f: ['#FFA3C4', '#F0469B', '#E070E8', '#9F7BFF', '#DCC6FF'],
+    m: ['#E5484D', '#D98245', '#A9C23F', '#3DBE6C', '#1FA8A0'],
+};
+const genderOf = (g) => { const t = String(g || '').trim().toLowerCase(); return /^(f|w|female|woman|girl)/.test(t) ? 'f' : /^(m|male|man|boy)/.test(t) ? 'm' : ''; };
+
+/** Gives a colour to every speaker of `cast` that has none yet: a free one of their gender list, drawn at random. */
+export function assignColors(state, cast, { skip = [], random = Math.random } = {}) {
+    if (!state.colors || typeof state.colors !== 'object') state.colors = {};
+    const skipped = new Set(skip.map((x) => String(x || '').toLowerCase()));
+    for (const who of list(cast)) {
+        const name = str(typeof who === 'string' ? who : who?.name, 60);
+        const g = genderOf(typeof who === 'string' ? '' : who?.gender);
+        if (!name || !g || skipped.has(name.toLowerCase())) continue;
+        if (Object.keys(state.colors).some((k) => k.toLowerCase() === name.toLowerCase())) continue;
+        const taken = new Set(Object.values(state.colors));
+        const free = COLORS[g].filter((h) => !taken.has(h));
+        const pool = free.length ? free : COLORS[g];
+        state.colors[name] = pool[Math.floor(random() * pool.length) % pool.length];
+    }
+    return state;
+}
+
 // The player's decisions on the forecast become data the code keeps, whatever the model does.
+// A denied path is "not now": it holds for the next reply only. Marked "never", it becomes a story veto.
 export function applyChoices(state, choices) {
-    if (!choices) return state;
     const s = clone(state);
+    s.plot.denied = [];
+    if (!choices) return s;
+    for (const id of Object.keys(choices.never || {})) {
+        if (!choices.never[id] || !Object.hasOwn(choices.neg || {}, id)) continue;
+        const p = s.plot.paths.find((x) => x.id === id);
+        const text = p ? str((p.title ? p.title + ': ' : '') + p.text + (choices.neg[id] ? ' (' + choices.neg[id] + ')' : ''), 300) : '';
+        if (text && !s.vetoes.some((v) => v.text.toLowerCase() === text.toLowerCase())) s.vetoes.push({ text, turn: -1, scope: 'story' });
+    }
     for (const [id, reason] of Object.entries(choices.neg || {})) {
+        if (choices.never?.[id]) continue;
         const p = s.plot.paths.find((x) => x.id === id);
         if (p) s.plot.denied.push({ text: (p.title ? p.title + ': ' : '') + p.text, reason: str(reason, 300) });
     }
@@ -403,6 +437,7 @@ export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1) {
 export function stateForModel(state) {
     const s = clone(state);
     delete s.nextFact;
+    delete s.colors;   // the code's business: the model never needs them
     s.now = timeLabel(state) || 'not set yet';
     s.facts = s.facts.map((f) => ({ id: f.id, text: f.text, kind: f.kind, known_by: f.known_by, ...(f.times > 1 ? { said_times: f.times } : {}), ...(f.locked ? { locked_by_player: true } : {}) }));
     return s;
@@ -426,7 +461,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         const path = (id) => state.plot.paths.find((p) => p.id === id);
         const lines = [];
         for (const id of choices.sel || []) { const p = path(id); if (p) lines.push(`CHOSEN ${id}: ${p.title}. ${p.text}`); }
-        for (const [id, reason] of Object.entries(choices.neg || {})) { const p = path(id); if (p) lines.push(`DENIED ${id}: ${p.title}. ${p.text}` + (reason ? ` | reason: ${reason}` : '')); }
+        for (const [id, reason] of Object.entries(choices.neg || {})) { const p = path(id); if (p) lines.push(`${choices.never?.[id] ? 'NEVER' : 'DENIED'} ${id}: ${p.title}. ${p.text}` + (reason ? ` | reason: ${reason}` : '')); }
         if (choices.custom) lines.push('CUSTOM PATH written by the player: ' + choices.custom);
         parts.push('<player_path_decisions>\n' + lines.join('\n') + '\n</player_path_decisions>');
     }
@@ -512,8 +547,10 @@ export function buildBriefing(state, out) {
         for (const f of said) lines.push('- ' + f.text + (f.times > 1 ? ` (said ${f.times} times)` : ''));
     }
     if (state.directives.length) { lines.push(''); lines.push('STANDING PLAYER DIRECTIVES'); for (const d of state.directives) lines.push('- ' + d.text); }
-    const never = [...state.vetoes.map((v) => v.text), ...state.plot.denied.map((d) => d.text + (d.reason ? ' (' + d.reason + ')' : ''))];
-    if (never.length) { lines.push(''); lines.push('NEVER IN THIS REPLY'); for (const n of never) lines.push('- ' + n); }
+    if (state.vetoes.length) { lines.push(''); lines.push('NEVER IN THIS REPLY'); for (const v of state.vetoes) lines.push('- ' + v.text); }
+    if (state.plot.denied.length) { lines.push(''); lines.push('NOT IN THIS REPLY (the player set it aside for now; it may come later)'); for (const d of state.plot.denied) lines.push('- ' + d.text + (d.reason ? ' (' + d.reason + ')' : '')); }
+    const colors = Object.entries(state.colors || {});
+    if (colors.length) { lines.push(''); lines.push('DIALOGUE COLORS (one per character for the whole chat: copy the hex exactly)'); for (const [n, h] of colors) lines.push('- ' + n + ': ' + h); }
     return '<briefing>\n' + lines.join('\n').trim() + '\n</briefing>';
 }
 
@@ -526,4 +563,4 @@ export function validateOutput(out, mode) {
 
 export const DEFAULT_SYSTEM = `You are the Orchestrator of a fictional roleplay. You do not write prose. You read the card, the saved state and the transcript, decide what the NPCs do in the next reply, keep the state, and write a briefing for a separate storyteller model.
 Never decide anything for the player character. Return one JSON object only:
-{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"changes":[],"plot":{"blocking":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;
+{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[],"plot":{"blocking":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;

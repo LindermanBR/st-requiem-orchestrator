@@ -18,12 +18,12 @@ assert.equal(r.state.time, st.time, 'time never goes back');
 st.facts[0].locked = true;
 r = C.applyOutput(st, { changes: [{ op: 'add_fact', text: 'ashley defended alec in front of the three.' }, { op: 'update_fact', id: 'f001', text: 'changed' }, { op: 'remove_fact', id: 'f001' }] }, 6);
 assert.equal(r.state.facts.length, 1); assert.equal(r.state.facts[0].text, 'Ashley defended Alec in front of the three.');
-// choices: denied paths are kept by code and reach the briefing; cleared on location change
+// choices: denied paths are kept by code and reach the briefing; they hold for one reply
 let s2 = C.applyChoices(st, { sel: ['B'], neg: { A: 'she would never do it in front of friends' }, custom: '' });
 assert.equal(s2.plot.denied.length, 1);
 let b = C.buildBriefing(C.applyOutput(s2, { changes: [{ op: 'add_veto', text: 'no sofa in this room' }, { op: 'add_directive', text: 'no third-party interruptions' }], briefing: 'WHAT HAPPENS NOW\nAshley admits.' }, 7).state, { briefing: 'WHAT HAPPENS NOW\nAshley admits.' });
 assert.ok(b.includes('DATE AND TIME: Sat, 01 Nov 2025') && b.includes('NEVER IN THIS REPLY') && b.includes('Dance: Ashley pulls him. (she would never') && b.includes('STANDING PLAYER DIRECTIVES'));
-assert.equal(C.applyOutput(s2, { scene: { location: 'Dorm' } }, 8).state.plot.denied.length, 0);
+assert.equal(C.applyChoices(s2, null).plot.denied.length, 0);
 // snapshots: deleting messages leaves no garbage
 const snap = (id, facts) => ({ [C.SNAP_KEY]: { id, state: { ...C.emptyState(), facts } } });
 let chat = [];
@@ -126,4 +126,40 @@ console.log('core tests ok; system prompt chars:', sys.length);
     st = C.applyOutput(st, { scene: { location: 'Alpha house - grey car, dark parking row' }, changes: [] }, 3, { playerRules: false }).state;
     assert.deepEqual(st.vetoes.map((v) => v.text), ['never X']);
     console.log('ok scene veto leaves with the place');
+}
+
+// 0.8.0: colours are drawn by the code, per gender, never the player's, and stay
+{
+    let st = C.emptyState();
+    const seq = [0.99, 0.0, 0.5]; let k = 0;
+    C.assignColors(st, [{ name: 'Ashley', gender: 'female' }, { name: 'Brad', gender: 'm' }, { name: 'Alec', gender: 'm' }, { name: 'Fog', gender: '' }], { skip: ['Alec'], random: () => seq[k++ % seq.length] });
+    assert.equal(st.colors.Ashley, C.COLORS.f[4]); assert.equal(st.colors.Brad, C.COLORS.m[0]);
+    assert.ok(!('Alec' in st.colors) && !('Fog' in st.colors));
+    const before = { ...st.colors };
+    C.assignColors(st, [{ name: 'ashley', gender: 'f' }, { name: 'Maddie', gender: 'f' }], { random: () => 0.99 });
+    assert.equal(st.colors.Ashley, before.Ashley); assert.ok(!('ashley' in st.colors));
+    assert.equal(st.colors.Maddie, C.COLORS.f[3], 'a taken colour is not drawn again while a free one remains');
+    const b = C.buildBriefing(st, { briefing: 'x' });
+    assert.ok(b.includes('DIALOGUE COLORS') && b.includes('- Ashley: ' + before.Ashley));
+    for (const h of [...C.COLORS.f, ...C.COLORS.m]) assert.ok(!['#56B4E9', '#B0BEC5', '#F0E442', '#E69F00'].includes(h));
+    assert.ok(!('colors' in C.stateForModel(st)));
+    console.log('ok colours');
+}
+// 0.8.0: a denied path holds for one reply; "never" makes it a story veto
+{
+    let st = C.emptyState();
+    st.plot.paths = [{ id: 'A', title: 'Dance', text: 'she pulls him to dance', verdict: '' }, { id: 'B', title: 'Kiss', text: 'she kisses him', verdict: '' }];
+    let s1 = C.applyChoices(st, { sel: [], neg: { A: 'not now', B: '' }, never: { B: true }, custom: '' });
+    assert.equal(s1.plot.denied.length, 1); assert.ok(s1.plot.denied[0].text.startsWith('Dance'));
+    assert.deepEqual(s1.vetoes.map((v) => v.scope), ['story']);
+    const b = C.buildBriefing(s1, { briefing: 'x' });
+    assert.ok(b.includes('NOT IN THIS REPLY') && b.includes('NEVER IN THIS REPLY'));
+    const s2 = C.applyChoices(s1, null);
+    assert.equal(s2.plot.denied.length, 0, 'next turn the denied path is free again'); assert.equal(s2.vetoes.length, 1);
+    console.log('ok denied is one reply');
+}
+{
+    const st = C.applyOutput(C.emptyState(), { scene: { location: 'Hall' }, cast: [{ name: 'Ashley', gender: 'f' }, { name: 'Alec', gender: 'm' }], player: 'Alec', changes: [] }, 1).state;
+    assert.ok(C.COLORS.f.includes(st.colors.Ashley) && !('Alec' in st.colors), 'the cast of the answer gets its colours, the player none');
+    console.log('ok cast -> colours');
 }

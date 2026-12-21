@@ -220,6 +220,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         const rejected = !!anchor && out?.evaluation?.last_reply === 'rejected';
         if (rejected) { withChoices.scene = clone(anchor.scene); withChoices.time = anchor.time; }
         const playerRules = !!rejects || !!choices || (u >= 0 && hasOoc(chat[u].mes));
+        if (out && typeof out === 'object') out.player = c.name1 || '';
         const { state, log } = applyOutput(withChoices, out, upto, { playerRules });
         const snap = {
             v: 1, id: c.uuidv4 ? c.uuidv4() : String(Date.now()) + Math.random(), at: Date.now(), turn: upto,
@@ -234,7 +235,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
             if (isPureOoc(chat[u].mes)) { chat[u].extra = chat[u].extra || {}; chat[u].extra[VOID_KEY] = true; marked.push(u); }
             live?.events.push({ t: Date.now(), msg: 'Reply rejected by OOC: messages ' + marked.map((i) => '#' + i).join(' and ') + ' voided. The scene went back to the last accepted reply.' });
         }
-        if (choices) { snap.choices = { sel: [...(choices.sel || [])], neg: { ...(choices.neg || {}) }, custom: choices.custom || '' }; delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
+        if (choices) { snap.choices = { sel: [...(choices.sel || [])], neg: { ...(choices.neg || {}) }, never: { ...(choices.never || {}) }, custom: choices.custom || '' }; delete c.chatMetadata[CHOICES_KEY]; c.saveMetadata?.(); }
         if (live) live.snap = { briefing: snap.briefing, state: snap.state };
         liveStop('');
         if (rejects) snap.rejects = rejects.map((r, i) => ({ ...r, text: i === rejects.length - 1 ? r.text : r.text.slice(0, 1500) }));
@@ -360,7 +361,7 @@ function choices() {
     const cur = current();
     if (!cur) return null;
     const meta = ctx().chatMetadata;
-    if (!meta[CHOICES_KEY] || meta[CHOICES_KEY].snapId !== cur.snap.id) meta[CHOICES_KEY] = { snapId: cur.snap.id, sel: [], neg: {}, custom: '' };
+    if (!meta[CHOICES_KEY] || meta[CHOICES_KEY].snapId !== cur.snap.id) meta[CHOICES_KEY] = { snapId: cur.snap.id, sel: [], neg: {}, never: {}, custom: '' };
     return meta[CHOICES_KEY];
 }
 const saveChoices = () => ctx().saveMetadata?.();
@@ -690,18 +691,22 @@ function tabPlot(st) {
         const sug = st.plot.suggested.includes(p.id);
         const overridden = ch.sel.length > 0 || (!!ch.custom.trim());
         const kids = [
-            el('div', { class: 'rqo-between' }, [el('b', { text: `Path ${p.id} · ${p.title}` }), el('span', { class: 'rqo-tag ' + (sel ? 'rqo-tag-sel' : neg ? 'rqo-tag-den' : sug && !overridden ? 'rqo-tag-sug' : ''), text: sel ? '✔ CHOSEN BY YOU' : neg ? '✖ DENIED' : sug ? (overridden ? 'it was the orchestrator pick' : '★ ORCHESTRATOR PICK') : '' })]),
+            el('div', { class: 'rqo-between' }, [el('b', { text: `Path ${p.id} · ${p.title}` }), el('span', { class: 'rqo-tag ' + (sel ? 'rqo-tag-sel' : neg ? 'rqo-tag-den' : sug && !overridden ? 'rqo-tag-sug' : ''), text: sel ? '✔ CHOSEN BY YOU' : neg ? (ch.never?.[p.id] ? '✖ NEVER' : '✖ NOT NOW') : sug ? (overridden ? 'it was the orchestrator pick' : '★ ORCHESTRATOR PICK') : '' })]),
             el('div', { text: p.text }),
             el('div', { class: 'rqo-muted', text: p.verdict }),
             el('div', { class: 'rqo-row' }, [
                 btn('Choose', () => { if (sel) ch.sel = ch.sel.filter((x) => x !== p.id); else { ch.sel.push(p.id); delete ch.neg[p.id]; } saveChoices(); renderPanel(); }, sel ? 'rqo-on' : ''),
-                btn('Deny', () => { if (neg) delete ch.neg[p.id]; else { ch.neg[p.id] = ''; ch.sel = ch.sel.filter((x) => x !== p.id); } saveChoices(); renderPanel(); }, neg ? 'rqo-neg' : ''),
+                btn('Not now', () => { if (neg) { delete ch.neg[p.id]; if (ch.never) delete ch.never[p.id]; } else { ch.neg[p.id] = ''; ch.sel = ch.sel.filter((x) => x !== p.id); } saveChoices(); renderPanel(); }, neg ? 'rqo-neg' : ''),
             ]),
         ];
         if (neg) {
             const ta = el('textarea', { class: 'text_pole rqo-ta', 'aria-label': 'Reason for denying the path', placeholder: 'Reason (optional). E.g.: she would never do that in front of her friends.', oninput: (e) => { ch.neg[p.id] = e.target.value; saveChoices(); } });
             ta.value = ch.neg[p.id] || '';
-            kids.push(ta, el('div', { class: 'rqo-muted', text: 'The reason goes to the orchestrator: it can become a fact, a directive or a lesson in Tried.' }));
+            ch.never = ch.never || {};
+            const never = el('input', { type: 'checkbox', id: 'rqo_never_' + p.id, onchange: (e) => { ch.never[p.id] = e.target.checked; saveChoices(); renderPanel(); } });
+            never.checked = !!ch.never[p.id];
+            kids.push(ta, el('label', { for: 'rqo_never_' + p.id, class: 'rqo-row' }, [never, el('span', { text: ' Never, in the whole story (becomes a veto)' })]),
+                el('div', { class: 'rqo-muted', text: ch.never[p.id] ? 'This path is vetoed for the whole story.' : 'Set aside for the next reply only. It may come back later.' }));
         }
         return card(kids, sel ? 'rqo-sel' : neg ? 'rqo-den' : sug && !overridden ? 'rqo-sug' : '');
     });
@@ -716,7 +721,7 @@ function tabPlot(st) {
         card([el('label', { for: 'rqo_custom' }, [el('b', { text: 'Custom path (yours)' })]), custom, el('div', { class: 'rqo-muted', text: 'With no path chosen: the custom path replaces all. With a chosen path: the custom path complements it.' })], 'rqo-dash'),
         card([el('b', { text: 'What will apply: ' }), el('span', { id: 'rqo_plan', text: planSummary(ch) })]),
         el('div', { class: 'rqo-row' }, [el('span', { class: 'rqo-ok', text: 'Saved automatically. Applies when you send your next message.' }), btn('Redo the paths', cmdReplan)]),
-        st.plot.denied.length ? card([label('Denied in this scene'), ...st.plot.denied.map((d) => el('div', { text: '• ' + d.text + (d.reason ? ' (' + d.reason + ')' : '') }))]) : null,
+        st.plot.denied.length ? card([label('Set aside for this reply'), ...st.plot.denied.map((d) => el('div', { text: '• ' + d.text + (d.reason ? ' (' + d.reason + ')' : '') }))]) : null,
     ];
 }
 
