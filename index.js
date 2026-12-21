@@ -813,7 +813,11 @@ function init() {
     buildPanel(); addSendButton(); addWandItems(); addSettings();
     const ev = c.eventTypes ?? c.event_types;
     c.eventSource.on(ev.MESSAGE_RECEIVED, onMessageReceived);
-    c.eventSource.on(ev.CHAT_CHANGED, () => { pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'State loaded' : 'No briefing yet'); renderPanel(); });
+    c.eventSource.on(ev.CHAT_CHANGED, () => {
+        // nothing of the chat that was open may show or act in the one being opened: the call in flight, the log, the one-shot commands
+        cancelRun('The chat changed');
+        runs.length = 0; live = null; clearInterval(liveTimer); forceRerun = false; skipOnce = false;
+        pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'State loaded' : 'No briefing yet'); renderPanel(); });
     for (const name of ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED']) if (ev[name]) c.eventSource.on(ev[name], () => renderPanel());
     if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, () => cancelRun('SillyTavern stopped the generation (stop button or Esc)'));
     if (ev.GENERATION_ENDED) c.eventSource.on(ev.GENERATION_ENDED, () => inject(''));
