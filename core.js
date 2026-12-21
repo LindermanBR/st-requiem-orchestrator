@@ -399,7 +399,7 @@ export function stateForModel(state) {
 // How the orchestrator is asked to think. A preset that carries a <reasoning_form> (an engine) gets pointed at it;
 // a preset without one keeps the free one-line-per-step instruction.
 export const REASONING_FREE = 'Reasoning: one line per decision step (what the player did, what the NPC knows and feels, what blocks, the lesson, what the scene offers, the move). The first move that passes the rules is the move: no second option, no draft of the briefing or the JSON in your reasoning. Then write the object once.';
-export const REASONING_FORM = 'Reasoning: think through the <reasoning_form> of your instructions, each T once, in order, telegraphic, starting directly with "T1". No draft of the briefing or the JSON in your reasoning. After the last T, write the object once.';
+export const REASONING_FORM = 'Reasoning: your thinking is the <reasoning_form> of your instructions and nothing else: each T once, in order, telegraphic, its first line "T1". No free thinking around it, no draft of the briefing or the JSON. Your visible answer is only the JSON object: it starts with { and never contains the T lines.';
 export function withReasoningForm(payload, system) {
     return String(system || '').includes('<reasoning_form>') ? String(payload).replace(REASONING_FREE, REASONING_FORM) : payload;
 }

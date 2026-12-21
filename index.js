@@ -158,7 +158,7 @@ async function askOrchestrator(payload, mode, signal) {
         liveUpdate({ phase: 'Answer discarded (' + first.message + '). Asking again…', reasoning: '', text: '' });
         if (String(res.content || '').trim()) {
             messages.push({ role: 'assistant', content: res.content });
-            messages.push({ role: 'user', content: 'That was not usable: ' + first.message + ' Return the complete JSON object only, with no text before or after it.' });
+            messages.push({ role: 'user', content: 'That was not usable: ' + first.message + ' What you decided above stands: do not decide it again and do not think it over. Turn it into the complete JSON object now, with no text before or after it.' });
         } else {
             messages[1] = { role: 'user', content: payload + '\n\nIMPORTANT: your last attempt spent the whole token budget on reasoning and wrote no answer. This time write one line per decision step, take the first move that passes the rules, and write the JSON object at once.' };
         }
