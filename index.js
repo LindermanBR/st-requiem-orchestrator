@@ -215,7 +215,8 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         const withChoices = clone(applyChoices(base, choices));
         const rejected = !!anchor && out?.evaluation?.last_reply === 'rejected';
         if (rejected) { withChoices.scene = clone(anchor.scene); withChoices.time = anchor.time; }
-        const { state, log } = applyOutput(withChoices, out, upto);
+        const playerRules = !!rejects || !!choices || (u >= 0 && hasOoc(chat[u].mes));
+        const { state, log } = applyOutput(withChoices, out, upto, { playerRules });
         const snap = {
             v: 1, id: c.uuidv4 ? c.uuidv4() : String(Date.now()) + Math.random(), at: Date.now(), turn: upto,
             src,

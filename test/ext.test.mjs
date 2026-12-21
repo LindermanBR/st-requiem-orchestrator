@@ -188,6 +188,14 @@ assert.equal(snapOf(9).rejects.length, 3);
 chat.push({ name: 'Alec', is_user: true, mes: 'fine.' }); nextAnswer = () => answer({}); await run('normal');
 assert.ok(!calls[calls.length - 1].messages[1].content.includes('<rejected_reply>')); assert.equal(snapOf(11).rejects, undefined);
 
+// directives and vetoes are the player's voice: with no ((OOC)), no invalidation and no path decision, the model cannot add or lift one
+chat.push({ name: 'Alec', is_user: true, mes: 'I nod.' });
+const dirsBefore = JSON.stringify(snapOf(11).state.directives), vetoesBefore = snapOf(11).state.vetoes.length;
+nextAnswer = () => answer({ changes: [{ op: 'add_directive', text: 'Masks stay on until midnight' }, { op: 'add_veto', text: 'no dancing' }] });
+await run('normal');
+assert.equal(JSON.stringify(snapOf(13).state.directives), dirsBefore); assert.equal(snapOf(13).state.vetoes.length, vetoesBefore);
+assert.ok(snapOf(13).log.some((l) => l.startsWith('directive ignored')));
+
 // full chat log: one file with every turn, built from the snapshots in the messages
 let dl = null;
 window.URL.createObjectURL = (b) => { dl = b; return 'blob:x'; }; window.URL.revokeObjectURL = () => {};

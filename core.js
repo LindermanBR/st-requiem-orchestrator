@@ -89,7 +89,8 @@ function applyTime(state, t, log) {
 
 // ---------- changes (the model proposes, the code validates and applies) ----------
 
-export function applyOutput(prev, out, turn) {
+/** playerRules: false when the player gave no rule this turn (no ((OOC)), no invalidation, no path decision). Then the model may not add or lift a directive or add a veto: those are the player's voice only. */
+export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
     const state = clone(prev);
     const log = [];
     const before = state.scene.location;
@@ -146,16 +147,19 @@ export function applyOutput(prev, out, turn) {
             }
             case 'add_directive': {
                 const text = str(c.text, 300);
+                if (!playerRules) { log.push('directive ignored (the player wrote no out-of-character note this turn; card notes are not directives): ' + text); break; }
                 if (text && !state.directives.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.directives.push({ text, turn });
                 break;
             }
             case 'remove_directive': {
                 const t = str(c.text, 300).toLowerCase();
+                if (!playerRules) { log.push('directive kept (only the player lifts a directive): ' + t); break; }
                 state.directives = state.directives.filter((d) => d.text.toLowerCase() !== t);
                 break;
             }
             case 'add_veto': {
                 const text = str(c.text, 300);
+                if (!playerRules) { log.push('veto ignored (the player rejected nothing this turn): ' + text); break; }
                 // scope "scene": a correction about the situation it came from, dropped when the story leaves it. "story": never, until the player lifts it.
                 const scope = c.scope === 'story' ? 'story' : 'scene';
                 if (text && !state.vetoes.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.vetoes.push({ text, turn, scope, ...(scope === 'scene' ? { where: str(state.scene.location, 200) } : {}) });
