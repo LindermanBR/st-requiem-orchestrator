@@ -396,6 +396,14 @@ export function stateForModel(state) {
     return s;
 }
 
+// How the orchestrator is asked to think. A preset that carries a <reasoning_form> (an engine) gets pointed at it;
+// a preset without one keeps the free one-line-per-step instruction.
+export const REASONING_FREE = 'Reasoning: one line per decision step (what the player did, what the NPC knows and feels, what blocks, the lesson, what the scene offers, the move). The first move that passes the rules is the move: no second option, no draft of the briefing or the JSON in your reasoning. Then write the object once.';
+export const REASONING_FORM = 'Reasoning: think through the <reasoning_form> of your instructions, each T once, in order, telegraphic, starting directly with "T1". No draft of the briefing or the JSON in your reasoning. After the last T, write the object once.';
+export function withReasoningForm(payload, system) {
+    return String(system || '').includes('<reasoning_form>') ? String(payload).replace(REASONING_FREE, REASONING_FORM) : payload;
+}
+
 export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, anchor, mode }) {
     const parts = [];
     parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario].filter(Boolean).join('\n\n') + '\n</card>');
@@ -460,7 +468,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     if (mode === 'replan') {
         parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
     } else {
-        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. Reasoning: one line per decision step (what the player did, what the NPC knows and feels, what blocks, the lesson, what the scene offers, the move). The first move that passes the rules is the move: no second option, no draft of the briefing or the JSON in your reasoning. Then write the object once.');
+        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + REASONING_FREE);
     }
     return parts.join('\n\n');
 }

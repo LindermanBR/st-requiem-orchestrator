@@ -4,7 +4,7 @@
 
 import {
     SNAP_KEY, VOID_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
-    parseModelJson, buildTranscript, buildUserPayload, presetSystemText, buildBriefing, validateOutput,
+    parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
     timeLabel, DEFAULT_SYSTEM,
 } from './core.js';
 
@@ -145,7 +145,9 @@ function readAnswer(res, mode) {
 }
 
 async function askOrchestrator(payload, mode, signal) {
-    const messages = [{ role: 'system', content: systemText() }, { role: 'user', content: payload }];
+    const system = systemText();
+    payload = withReasoningForm(payload, system);
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: payload }];
     let res = await callModel(messages, signal);
     if (live) Object.assign(live, { reasoning: res.reasoning, text: res.content });
     try {
@@ -441,7 +443,7 @@ const clock = (t) => new Date(t).toLocaleTimeString();
 function liveStart(payload, kind = 'Turn') {
     const prof = profiles().find((x) => x.id === settings().profileId);
     const system = systemText();
-    live = { kind, start: Date.now(), end: 0, done: false, error: '', phase: '', reasoning: '', text: '', attempts: [], events: [], system, payload: String(payload),
+    live = { kind, start: Date.now(), end: 0, done: false, error: '', phase: '', reasoning: '', text: '', attempts: [], events: [], system, payload: String(withReasoningForm(payload, system)),
         backTo: activeTab === 'live' ? 'estado' : activeTab,
         info: `${prof?.name || 'no profile'} · preset ${settings().presetName} · prompt ~${Math.round((system.length + String(payload).length) / 4)} tokens · response limit ${settings().maxTokens} tokens · streaming ${settings().stream ? 'on' : 'off'}` };
     runs.unshift(live); runs.length = Math.min(runs.length, 10);

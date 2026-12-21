@@ -93,3 +93,13 @@ console.log('core tests ok; system prompt chars:', sys.length);
   const b = C.applyOutput(a, { scene: { location: 'Street' }, changes: [{ op: 'remove_veto', text: 'No coat the scene has not shown' }] }, 2).state;
   assert.deepEqual(b.vetoes.map((v) => v.text), ['no third-party interruptions']);
 }
+
+// a preset with an engine form gets pointed at it; one without keeps the free instruction
+{
+    const core = await import('../core.js');
+    const p = 'x ' + core.REASONING_FREE;
+    if (core.withReasoningForm(p, 'no form here') !== p) throw new Error('free instruction changed without a form');
+    const f = core.withReasoningForm(p, 'a <reasoning_form> b');
+    if (f.includes(core.REASONING_FREE) || !f.includes('<reasoning_form>')) throw new Error('form instruction missing');
+    console.log('reasoning form switch ok');
+}
