@@ -178,7 +178,7 @@ before = calls.length;
 nextAnswer = () => answer({ evaluation: { last_reply: 'rejected' }, time: { advance_minutes: 0 }, scene: { present: ['Ashley', 'Alec'] } });
 core = await runCore();                                                                                   // #8
 sent = calls[before].messages[1].content;
-assert.ok(sent.includes('[#4] VOID (rejected by the player, never happened) Ashley:'));
+assert.ok(/\[#4\] VOID \(rejected by the player, never happened(; refused in it: [^)]+; nothing else in it was refused)?\) Ashley:/.test(sent));
 assert.ok(sent.includes('[#5] VOID (out-of-character note'));
 assert.ok(sent.includes('the new reply answers [#3]'));
 assert.equal(core.length, 4); assert.equal(snapOf(7).state.time, accepted.time); assert.deepEqual(snapOf(7).pre, accepted);

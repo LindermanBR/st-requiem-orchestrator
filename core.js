@@ -1,7 +1,8 @@
 // Requiem Orchestrator - core logic. No SillyTavern dependencies here, so it can be tested with plain Node.
 
 export const SNAP_KEY = 'requiem_orch';
-export const VOID_KEY = 'requiem_orch_void';   // a message the player rejected: it never happened
+export const VOID_KEY = 'requiem_orch_void';
+export const VOID_REASON_KEY = 'requiem_orch_void_reason';   // why the player rejected it, in the player's words   // a message the player rejected: it never happened
 export const LIMITS = { facts: 40, tried: 8, working: 5, timeline: 30, directives: 20, vetoes: 20, denied: 8 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -17,7 +18,7 @@ export function emptyState() {
         tried: [], working: [],
         directives: [], vetoes: [], colors: {},
         timeline: [],
-        plot: { blocking: '', approach: '', move: '', paths: [], suggested: [], reason: '', denied: [] },
+        plot: { blocking: '', if_true: '', approach: '', move: '', paths: [], suggested: [], reason: '', denied: [] },
     };
 }
 
@@ -215,6 +216,7 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
     if (out.plot && typeof out.plot === 'object') {
         const p = out.plot;
         if (p.blocking != null) state.plot.blocking = str(p.blocking, 300);
+        if (p.if_true != null || p.move != null) state.plot.if_true = str(p.if_true, 500);   // answered anew each planned move, never carried over
         if (p.approach != null) state.plot.approach = str(p.approach, 300);
         if (p.move != null) state.plot.move = str(p.move, 600);
         if (Array.isArray(p.next_paths)) {
@@ -247,7 +249,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.8';
+export const VERSION = '0.8.9';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -472,7 +474,9 @@ export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1) {
         if (!m || m.is_system) continue;
         const body = i === keepPlotOf ? String(m.mes ?? '') : stripPlot(m.mes);
         const who = m.is_user ? 'PLAYER (' + (m.name || 'user') + ')' : (m.name || 'NPC');
-        const tag = m.extra?.[VOID_KEY] ? (m.is_user ? 'VOID (out-of-character note that rejected a reply, not part of the story) ' : 'VOID (rejected by the player, never happened) ') : '';
+        const why = str(m.extra?.[VOID_REASON_KEY], 300);
+        const tag = m.extra?.[VOID_KEY] ? (m.is_user ? 'VOID (out-of-character note that rejected a reply, not part of the story) '
+            : 'VOID (rejected by the player, never happened' + (why ? '; refused in it: ' + why + '; nothing else in it was refused' : '') + ') ') : '';
         rows.push(`[#${i}] ${tag}${who}:\n${body}`);
     }
     return rows.reverse().join('\n\n');
@@ -607,4 +611,4 @@ export function validateOutput(out, mode) {
 
 export const DEFAULT_SYSTEM = `You are the Orchestrator of a fictional roleplay. You do not write prose. You read the card, the saved state and the transcript, decide what the NPCs do in the next reply, keep the state, and write a briefing for a separate storyteller model.
 Never decide anything for the player character. Return one JSON object only:
-{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[],"plot":{"blocking":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;
+{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[],"plot":{"blocking":"","if_true":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;

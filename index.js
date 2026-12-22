@@ -3,7 +3,7 @@
 // The storyteller (your normal chat model and preset) only writes the prose.
 
 import {
-    SNAP_KEY, VOID_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
+    SNAP_KEY, VOID_KEY, VOID_REASON_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
     timeLabel, DEFAULT_SYSTEM, palette, syncColors, VERSION,
 } from './core.js';
@@ -232,6 +232,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         if (rejected) {
             const marked = [replyIndex];
             chat[replyIndex].extra = chat[replyIndex].extra || {}; chat[replyIndex].extra[VOID_KEY] = true;
+            chat[replyIndex].extra[VOID_REASON_KEY] = String(out.evaluation?.reason || '').slice(0, 300);
             if (isPureOoc(chat[u].mes)) { chat[u].extra = chat[u].extra || {}; chat[u].extra[VOID_KEY] = true; marked.push(u); }
             live?.events.push({ t: Date.now(), msg: 'Reply rejected by OOC: messages ' + marked.map((i) => '#' + i).join(' and ') + ' voided. The scene went back to the last accepted reply.' });
         }
@@ -767,7 +768,7 @@ function tabPlot(st) {
     custom.value = ch.custom || '';
     return [
         el('div', { class: 'rqo-muted', text: 'Plan for the next beat. It stays here only, it does not go into the chat text. Adjust it if you want and send your normal message.' }),
-        card([row('Stage:', st.goals.stage), row('What blocks:', st.plot.blocking), row('Current approach:', st.plot.approach), row('Move this turn:', st.plot.move)]),
+        card([row('Stage:', st.goals.stage), row('What blocks:', st.plot.blocking), row('If the player is right:', st.plot.if_true || '(not answered)'), row('Current approach:', st.plot.approach), row('Move this turn:', st.plot.move)]),
         el('b', { text: 'Paths' }),
         ...(paths.length ? paths : [el('div', { class: 'rqo-muted', text: 'No path suggested.' })]),
         st.plot.reason && el('div', { class: 'rqo-muted', text: 'Reason for the suggestion: ' + st.plot.reason }),

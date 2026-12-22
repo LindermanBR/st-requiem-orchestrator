@@ -68,6 +68,16 @@ assert.throws(() => C.validateOutput({ mode: 'scene' }, 'scene'));
 C.validateOutput({ mode: 'ooc_reply', ooc_reply: 'ok' }, 'scene');
 assert.ok(C.buildBriefing(st, { mode: 'ooc_reply', ooc_reply: 'Paused.' }).includes('MODE: OOC REPLY'));
 // transcript strips old plot blocks; payload carries decisions and rejection
+{   // plot.if_true: saved with the move, cleared when the next planned move does not answer it, untouched by a replan
+    let q = C.applyOutput(C.emptyState(), { plot: { if_true: 'label sticks to my name -> cover up now', move: 'Ashley covers up' } }, 1).state;
+    assert.equal(q.plot.if_true, 'label sticks to my name -> cover up now');
+    q = C.applyOutput(q, { plot: { next_paths: [] } }, 1).state;
+    assert.equal(q.plot.if_true, 'label sticks to my name -> cover up now');
+    q = C.applyOutput(q, { plot: { move: 'Ashley waits' } }, 2).state;
+    assert.equal(q.plot.if_true, '');
+    const vt = C.buildTranscript([{ name: 'Ashley', mes: 'x', extra: { [C.VOID_KEY]: true, [C.VOID_REASON_KEY]: 'Alec never said it out loud' } }], 0, 30);
+    assert.ok(vt.includes('refused in it: Alec never said it out loud; nothing else in it was refused'));
+}
 const t = C.buildTranscript([{ name: 'Ashley', mes: 'Hi <details><summary>Plot Momentum</summary>x</details>' }, { is_user: true, name: 'Alec', mes: 'yo' }], 1, 30);
 assert.ok(!t.includes('Plot Momentum') && t.includes('[#1] PLAYER (Alec)'));
 const pay = C.buildUserPayload({ card: { charName: 'Ashley', userName: 'Alec', description: 'd' }, state: st, isFirst: false, transcript: t, lastReplyIndex: 0, userIndex: 1, choices: { sel: ['B'], neg: { A: 'no' }, custom: 'she leaves' }, rejected: { reason: 'sofa', text: 'bad' }, mode: 'scene' });
