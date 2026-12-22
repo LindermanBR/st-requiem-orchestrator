@@ -68,6 +68,21 @@ assert.equal(calls.length, 1, 'swipe reuses the briefing');
 // panel: every tab renders; choose B, deny A with a reason, custom text
 assert.ok(!document.getElementById('rqo_panel').classList.contains('rqo-hidden'), 'panel opens by itself while orchestrating');
 for (let i = 0; i < 7; i++) { document.querySelectorAll('.rqo-tab')[i].click(); assert.ok(document.getElementById('rqo_body').children.length > 0, 'tab ' + i); }
+// 0.8.4: the State tab edits the scene, the goals, the relationship and the timeline
+{
+    const live = () => [...chat].reverse().find((m) => m.extra?.requiem_orch).extra.requiem_orch;
+    document.querySelectorAll('.rqo-tab')[0].click();
+    const before = live().state.scene.location;
+    popupAnswer = 'Edited place';
+    [...document.querySelectorAll('#rqo_body button')].find((b) => b.textContent === 'Edit').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(live().state.scene.location, 'Edited place');
+    popupAnswer = before;
+    [...document.querySelectorAll('#rqo_body button')].find((b) => b.textContent === 'Edit').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(live().state.scene.location, before);
+    popupAnswer = null;
+}
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();
 const click = (text, n = 0) => [...document.querySelectorAll('#rqo_body button')].filter((b) => b.textContent === text)[n].click();
 click('Choose', 1); click('Not now', 0);

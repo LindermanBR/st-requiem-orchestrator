@@ -686,19 +686,38 @@ function renderPanel() {
 }
 
 function tabEstado(st) {
+    // one editable line: the text, then Edit (and Delete where the line can go)
+    const edit = (title, value, save) => btn('Edit', async () => { const t = await ask(title, value || ''); if (t !== null) mutate((s) => save(s, t)); }, 'rqo-small');
+    const line = (head, value, title, save, del) => el('div', { class: 'rqo-between' }, [
+        el('span', {}, [head ? el('b', { text: head + ' ' }) : null, document.createTextNode(value || '—')]),
+        el('span', {}, [edit(title, value, save), del ? btn('Delete', () => mutate(del), 'rqo-small') : null]),
+    ]);
+    const names = (t) => t.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
     return [
         el('div', { class: 'rqo-grid2' }, [
             card([label('Story date'), el('b', { text: timeLabel(st) || 'not set' }), el('div', { class: 'rqo-muted', text: 'computed by the code' })]),
-            card([label('Scene'), el('b', { text: st.scene.location || '—' }), el('div', { class: 'rqo-muted', text: 'Present: ' + (st.scene.present.join(', ') || '—') })]),
+            card([label('Scene'),
+                line('', st.scene.location, 'Place of the scene', (s, t) => { s.scene.location = t; }),
+                line('Present:', st.scene.present.join(', '), 'Who is present (names separated by commas)', (s, t) => { s.scene.present = names(t); }),
+            ]),
         ]),
-        st.scene.physics && card([label('Positions'), el('div', { text: st.scene.physics })]),
-        card([label('Goals'), row('Story:', st.goals.story), ...st.goals.npcs.map((n) => row(n.npc + ':', n.goal + (n.stance ? ' · ' + n.stance : ''))), row('Current stage:', st.goals.stage), row('Next:', st.goals.next)]),
+        card([label('Positions'), line('', st.scene.physics, 'Positions: where each one is and what they hold', (s, t) => { s.scene.physics = t; })]),
+        card([label('Goals'),
+            line('Story:', st.goals.story, 'Story goal', (s, t) => { s.goals.story = t; }),
+            ...st.goals.npcs.map((n, k) => line(n.npc + ':', n.goal + (n.stance ? ' · ' + n.stance : ''), 'Goal of ' + n.npc + ' (the stance stays as it is)', (s, t) => { s.goals.npcs[k].goal = t; }, (s) => { s.goals.npcs.splice(k, 1); })),
+            line('Current stage:', st.goals.stage, 'Current stage', (s, t) => { s.goals.stage = t; }),
+            line('Next:', st.goals.next, 'Next goal', (s, t) => { s.goals.next = t; }),
+        ]),
         Object.keys(st.colors || {}).length ? card([label('Dialogue colors in this chat'), ...Object.entries(st.colors).map(([name, hex]) => {
             const inp = el('input', { type: 'color', 'aria-label': 'Color of ' + name, onchange: (e) => recolor(name, String(e.target.value).toUpperCase()) }); inp.value = String(hex).toLowerCase();
             return el('div', { class: 'rqo-row' }, [inp, el('span', { text: ' ' + name + '  ' }), el('span', { class: 'rqo-muted', text: hex })]);
         }), el('div', { class: 'rqo-muted', text: 'Valid from the next reply on. A color picked here stays with this character in this chat, whatever the list in the settings says.' })]) : null,
-        st.relationship.length ? card([label('Relationship'), ...st.relationship.map((r) => row(r.npc + ':', r.value))]) : null,
-        card([label('Timeline'), ...(st.timeline.length ? st.timeline.map((t) => el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Day ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })])) : [el('div', { class: 'rqo-muted', text: 'empty' })])]),
+        st.relationship.length ? card([label('Relationship'), ...st.relationship.map((r, k) => line(r.npc + ':', r.value, 'Relationship: ' + r.npc, (s, t) => { s.relationship[k].value = t; }, (s) => { s.relationship.splice(k, 1); }))]) : null,
+        card([label('Timeline'), ...(st.timeline.length ? st.timeline.map((t, k) => el('div', { class: 'rqo-between' }, [
+            el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Day ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })]),
+            el('span', {}, [edit('Timeline line', t.text, (s, v) => { if (v) s.timeline[k].text = v; }), btn('Delete', () => mutate((s) => { s.timeline.splice(k, 1); }), 'rqo-small')]),
+        ])) : [el('div', { class: 'rqo-muted', text: 'empty' })])]),
+        el('div', { class: 'rqo-muted', text: 'What you change here is what the orchestrator reads on your next message.' }),
     ];
 }
 
