@@ -351,25 +351,14 @@ async function mutate(fn) {
     renderPanel();
 }
 
-/** Colours of the open chat changed ([{name, from, to}]): the briefing on file and the lines already written follow. */
+/** Colours of the open chat changed ([{name, from, to}]): the briefing on file follows, so the next reply uses them.
+ *  Lines already written are left alone. */
 async function applyColorChanges(cur, changes) {
-    const c = ctx();
-    let touched = false;
     for (const { name, from, to } of changes) {
-        if (!from || String(from).toUpperCase() === String(to).toUpperCase()) continue;
-        if (cur.snap.briefing) cur.snap.briefing = cur.snap.briefing.split('- ' + name + ': ' + from).join('- ' + name + ': ' + to);
-        const re = new RegExp(String(from).replace('#', '#?').replace(/[^#?0-9a-z]/gi, ''), 'gi');
-        const swap = (t) => (typeof t === 'string' && /color/i.test(t) ? t.replace(re, (m) => (m.startsWith('#') ? to : to.slice(1))) : t);
-        for (const m of c.chat || []) {
-            if (m.is_user) continue;
-            const mes = swap(m.mes);
-            if (mes !== m.mes) { m.mes = mes; touched = true; }
-            if (Array.isArray(m.swipes)) m.swipes = m.swipes.map(swap);
-        }
+        if (from && cur.snap.briefing) cur.snap.briefing = cur.snap.briefing.split('- ' + name + ': ' + from).join('- ' + name + ': ' + to);
     }
     if (pendingSnap?.id === cur.snap.id) pendingSnap = clone(cur.snap);
-    await c.saveChat?.();
-    if (touched) await c.reloadCurrentChat?.();
+    await ctx().saveChat?.();
     renderPanel();
 }
 
@@ -707,7 +696,7 @@ function tabEstado(st) {
         Object.keys(st.colors || {}).length ? card([label('Dialogue colors in this chat'), ...Object.entries(st.colors).map(([name, hex]) => {
             const inp = el('input', { type: 'color', 'aria-label': 'Color of ' + name, onchange: (e) => recolor(name, String(e.target.value).toUpperCase()) }); inp.value = String(hex).toLowerCase();
             return el('div', { class: 'rqo-row' }, [inp, el('span', { text: ' ' + name + '  ' }), el('span', { class: 'rqo-muted', text: hex })]);
-        }), el('div', { class: 'rqo-muted', text: 'Lines already written change too. A color picked here stays with this character in this chat, whatever the list in the settings says.' })]) : null,
+        }), el('div', { class: 'rqo-muted', text: 'Valid from the next reply on. A color picked here stays with this character in this chat, whatever the list in the settings says.' })]) : null,
         st.relationship.length ? card([label('Relationship'), ...st.relationship.map((r) => row(r.npc + ':', r.value))]) : null,
         card([label('Timeline'), ...(st.timeline.length ? st.timeline.map((t) => el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Day ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })])) : [el('div', { class: 'rqo-muted', text: 'empty' })])]),
     ];
@@ -863,7 +852,7 @@ function addSettings() {
         check('rqo_reuse', 'reuseOnSwipe', 'On swipe, reuse the briefing (does not pay for the orchestrator again)'),
         el('div', { class: 'rqo-field' }, [
             el('b', { text: 'Dialogue colors' }),
-            el('div', { class: 'rqo-muted', text: 'Color 1 goes to the first woman (or man) who speaks in a chat, color 2 to the second, and so on. A character keeps its color for the whole chat; change one already in use in the panel, tab State. Changing a color here also changes it in the open chat, for the character that holds that slot.' }),
+            el('div', { class: 'rqo-muted', text: 'Color 1 goes to the first woman (or man) who speaks in a chat, color 2 to the second, and so on. A character keeps its color for the whole chat; change one already in use in the panel, tab State. Changing a color here also changes it in the open chat from the next reply on, for the character that holds that slot.' }),
             ...['f', 'm'].map((g) => el('div', { class: 'rqo-row' }, [
                 el('span', { text: g === 'f' ? 'Women' : 'Men' }),
                 ...palette(s.colors)[g].map((hex, k) => { const inp = el('input', { type: 'color', id: `rqo_color_${g}${k + 1}`, title: `${g === 'f' ? 'Female' : 'Male'} ${k + 1}`, 'aria-label': `${g === 'f' ? 'Female' : 'Male'} color ${k + 1}`, onchange: (e) => { const cur = palette(s.colors); cur[g][k] = String(e.target.value).toUpperCase(); s.colors = cur; saveSettings(); syncOpenChatColors(); } }); inp.value = hex.toLowerCase(); return inp; }),
