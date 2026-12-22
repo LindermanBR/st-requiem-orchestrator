@@ -247,7 +247,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.6';
+export const VERSION = '0.8.7';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -410,6 +410,16 @@ export function repairJson(src) {
         return null;
     }
     const result = value('object');
+    // A brace too many closed the object early (seen: `"plot":{...}},"briefing":"..."}`): the keys that follow still belong to it.
+    while (result && typeof result === 'object' && !Array.isArray(result)) {
+        ws();
+        if (t[i] !== ',' || !keyAhead(i + 1)) break;
+        repaired = true; i++; ws();
+        const key = string('key'); ws();
+        if (t[i] === ':') i++;
+        result[key] = value('object');
+        ws(); if (t[i] === '}') i++;
+    }
     return { value: result, repaired };
 }
 

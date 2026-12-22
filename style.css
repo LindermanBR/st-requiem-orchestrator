@@ -60,6 +60,11 @@
     .rqo-btn.rqo-small { min-height: 40px; }
     .rqo-tl { grid-template-columns: minmax(0, 1fr); gap: 0; }
     .rqo-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+    .rqo-head { flex-wrap: wrap; }
+    .rqo-head > div:first-child { flex: 1 1 0; }
+    .rqo-status { order: 3; flex: 1 1 100%; white-space: normal; border-radius: 10px; }
 }
+.rqo-body { overflow-x: hidden; }
+.rqo-body > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
 
 .rqo-head, .rqo-tabs, .rqo-body { width: 100%; max-width: 1400px; margin-left: auto; margin-right: auto; box-sizing: border-box; }

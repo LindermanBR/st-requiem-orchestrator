@@ -38,6 +38,10 @@ assert.equal(C.lastUserIndex(chat), 54);
 // parsing
 { const r = C.parseModelJson('```json\n{"a":[1,2,],}\n```'); assert.deepEqual(r.a, [1, 2]); }
 assert.throws(() => C.parseModelJson('no json'));
+{ // a brace too many before the briefing: the briefing still belongs to the object
+    const r = C.parseModelJson('{"mode":"scene","plot":{"move":"m","next_paths":[{"id":"A","text":"x"}],"reason":"r"}},"briefing":"PLAYER TURN\\nline","cast":[{"name":"A"}]}');
+    assert.equal(r.briefing, 'PLAYER TURN\nline'); assert.equal(r.plot.move, 'm'); assert.equal(r.cast[0].name, 'A');
+}
 // broken JSON from a model is repaired instead of thrown away
 const broken = `{
  "mode": "scene",
