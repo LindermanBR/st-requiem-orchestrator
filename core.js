@@ -247,7 +247,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.7';
+export const VERSION = '0.8.8';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -522,9 +522,9 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         lines.push('Set evaluation.last_reply to "rejected": it refers to the newest rejected attempt.');
         if (n > 1) {
             lines.push(`ALL ${n} rejections are in force at once, the oldest as much as the newest. <state> was rebuilt from before these attempts, so it holds none of their vetoes: add one veto for EACH reason below, and a tried entry for each move whose approach was the problem.`);
-            lines.push('The new move must be none of the rejected moves and no variant of one: going back to an earlier rejected move because the newest one was refused is the same failure again. When the rejected moves share one idea (all of them leave, all of them fetch something, all of them cover up), that idea is what the player refuses: plan from a different idea.');
+            lines.push('Each reason says what the player refused in that attempt: that, and any variant of it, is off the table. What an attempt tried that no reason points at was not refused and stays available. An attempt with no reason given: its move is what was refused. Going back to a refused thing because the newest attempt was refused is the same failure again.');
         } else {
-            lines.push('The reason becomes a veto and, when the approach was the problem, a tried entry.');
+            lines.push('The reason becomes a veto and, when the approach was the problem, a tried entry. Only what the reason points at is refused: the rest of what the attempt tried stays available. No reason given: its move is what was refused.');
         }
         list.forEach((r, i) => {
             const newest = i === n - 1;
@@ -553,7 +553,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         lines.push(a.answerIndex >= 0 && a.answerIndex !== userIndex
             ? `Plan the moment again from exactly there: the new reply answers [#${a.answerIndex}], the player's last in-scene message, as if [#${lastReplyIndex}] had never been written.`
             : `Plan the moment again from exactly there: the new reply answers the in-scene part of [#${userIndex}].`);
-        lines.push('Everything accepted before that stays as it happened: do not undo it, do not restage it, do not go back to an earlier beat. Messages marked VOID in the transcript never happened: never continue from them and never reuse what they contain.');
+        lines.push('Everything accepted before that stays as it happened: do not undo it, do not restage it, do not go back to an earlier beat. Messages marked VOID in the transcript never happened: never continue from them, and nothing they contain is a fact.');
         parts.push('<if_rejected>\n' + lines.join('\n') + '\n</if_rejected>');
     }
     if (mode === 'replan') {
