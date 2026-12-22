@@ -144,6 +144,19 @@ console.log('core tests ok; system prompt chars:', sys.length);
     assert.ok(!('colors' in C.stateForModel(st)));
     console.log('ok colours');
 }
+// 0.8.2: a change of the list reaches the characters that hold a slot; a colour picked for one character stays
+{
+    const st = C.assignColors(C.emptyState(), [{ name: 'Ashley', gender: 'f' }, { name: 'Maddie', gender: 'f' }]);
+    assert.deepEqual(st.colorSlots, { Ashley: 'f0', Maddie: 'f1' });
+    delete st.colorSlots.Maddie; st.colors.Maddie = '#123456';
+    const ch = C.syncColors(st, { f: ['#A78FFF'] });
+    assert.deepEqual(ch, [{ name: 'Ashley', from: C.COLORS.f[0], to: '#A78FFF' }]);
+    assert.equal(st.colors.Maddie, '#123456');
+    C.assignColors(st, [{ name: 'Kayla', gender: 'f' }], { colors: { f: ['#A78FFF'] } });
+    assert.equal(st.colorSlots.Kayla, 'f1', 'slot f0 is held, f1 is free again');
+    assert.ok(!('colorSlots' in C.stateForModel(st)));
+    console.log('ok colour slots');
+}
 // 0.8.1: set_goal written as {"op":"set_goal","story":"..."} still lands
 {
     const st = C.applyOutput(C.emptyState(), { changes: [{ op: 'set_goal', story: 'S' }, { op: 'set_goal', stage: 'T' }, { op: 'set_goal', field: 'next', value: 'N' }] }, 1).state;

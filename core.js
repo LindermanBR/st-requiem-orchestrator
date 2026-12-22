@@ -260,9 +260,12 @@ export function palette(custom) {
 }
 
 /** Gives a colour to every speaker of `cast` that has none yet: the first one of their gender list that nobody has,
- *  in the order of the list. Colour 1 goes to the first woman who speaks, colour 2 to the second, and so on. */
+ *  in the order of the list. Colour 1 goes to the first woman who speaks, colour 2 to the second, and so on.
+ *  `state.colorSlots` remembers which slot a character holds (f0, m2...), so a change of the list reaches the chat. */
 export function assignColors(state, cast, { skip = [], colors = null } = {}) {
     if (!state.colors || typeof state.colors !== 'object') state.colors = {};
+    if (!state.colorSlots || typeof state.colorSlots !== 'object') state.colorSlots = {};
+    syncColors(state, colors);
     const lists = palette(colors);
     const skipped = new Set(skip.map((x) => String(x || '').toLowerCase()));
     for (const who of list(cast)) {
@@ -271,10 +274,27 @@ export function assignColors(state, cast, { skip = [], colors = null } = {}) {
         if (!name || !g || skipped.has(name.toLowerCase())) continue;
         if (Object.keys(state.colors).some((k) => k.toLowerCase() === name.toLowerCase())) continue;
         const taken = new Set(Object.values(state.colors).map((h) => String(h).toUpperCase()));
-        const used = Object.keys(state.colors).length;
-        state.colors[name] = lists[g].find((h) => !taken.has(h)) || lists[g][used % lists[g].length];
+        const slots = new Set(Object.values(state.colorSlots));
+        let k = lists[g].findIndex((h, i) => !taken.has(h) && !slots.has(g + i));
+        if (k < 0) k = Object.keys(state.colors).length % lists[g].length;
+        state.colors[name] = lists[g][k];
+        state.colorSlots[name] = g + k;
     }
     return state;
+}
+
+/** Brings the colours of a chat in line with the player's lists: a character that holds slot f0 gets whatever f0 is now.
+ *  A colour the player picked for one character of one chat has no slot and stays. Returns [{name, from, to}]. */
+export function syncColors(state, colors) {
+    const lists = palette(colors);
+    const changed = [];
+    for (const [name, slot] of Object.entries(state.colorSlots || {})) {
+        const hex = lists[slot[0]]?.[Number(slot.slice(1))];
+        const cur = state.colors?.[name];
+        if (!hex || !cur) continue;
+        if (String(cur).toUpperCase() !== hex) { changed.push({ name, from: cur, to: hex }); state.colors[name] = hex; }
+    }
+    return changed;
 }
 
 // The player's decisions on the forecast become data the code keeps, whatever the model does.
@@ -448,7 +468,7 @@ export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1) {
 export function stateForModel(state) {
     const s = clone(state);
     delete s.nextFact;
-    delete s.colors;   // the code's business: the model never needs them
+    delete s.colors; delete s.colorSlots;   // the code's business: the model never needs them
     s.now = timeLabel(state) || 'not set yet';
     s.facts = s.facts.map((f) => ({ id: f.id, text: f.text, kind: f.kind, known_by: f.known_by, ...(f.times > 1 ? { said_times: f.times } : {}), ...(f.locked ? { locked_by_player: true } : {}) }));
     return s;

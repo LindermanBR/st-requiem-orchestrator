@@ -5,7 +5,7 @@
 import {
     SNAP_KEY, VOID_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
-    timeLabel, DEFAULT_SYSTEM, palette,
+    timeLabel, DEFAULT_SYSTEM, palette, syncColors,
 } from './core.js';
 
 const EXT = 'requiem_orchestrator';
@@ -351,16 +351,45 @@ async function mutate(fn) {
     renderPanel();
 }
 
-/** The player picked another color for a character of this chat: the state and the briefing on file both get it. */
+/** Colours of the open chat changed ([{name, from, to}]): the briefing on file and the lines already written follow. */
+async function applyColorChanges(cur, changes) {
+    const c = ctx();
+    let touched = false;
+    for (const { name, from, to } of changes) {
+        if (!from || String(from).toUpperCase() === String(to).toUpperCase()) continue;
+        if (cur.snap.briefing) cur.snap.briefing = cur.snap.briefing.split('- ' + name + ': ' + from).join('- ' + name + ': ' + to);
+        const re = new RegExp(String(from).replace('#', '#?').replace(/[^#?0-9a-z]/gi, ''), 'gi');
+        const swap = (t) => (typeof t === 'string' && /color/i.test(t) ? t.replace(re, (m) => (m.startsWith('#') ? to : to.slice(1))) : t);
+        for (const m of c.chat || []) {
+            if (m.is_user) continue;
+            const mes = swap(m.mes);
+            if (mes !== m.mes) { m.mes = mes; touched = true; }
+            if (Array.isArray(m.swipes)) m.swipes = m.swipes.map(swap);
+        }
+    }
+    if (pendingSnap?.id === cur.snap.id) pendingSnap = clone(cur.snap);
+    await c.saveChat?.();
+    if (touched) await c.reloadCurrentChat?.();
+    renderPanel();
+}
+
+/** The player picked another color for one character of this chat: it leaves the list's slot and keeps this color. */
 async function recolor(name, hex) {
     const cur = current();
     if (!cur) return;
-    const old = cur.snap.state.colors?.[name];
-    cur.snap.state.colors = { ...(cur.snap.state.colors || {}), [name]: hex };
-    if (old && cur.snap.briefing) cur.snap.briefing = cur.snap.briefing.split('- ' + name + ': ' + old).join('- ' + name + ': ' + hex);
-    if (pendingSnap?.id === cur.snap.id) pendingSnap = clone(cur.snap);
-    await ctx().saveChat?.();
-    renderPanel();
+    const st = cur.snap.state;
+    const from = st.colors?.[name];
+    st.colors = { ...(st.colors || {}), [name]: hex };
+    if (st.colorSlots) delete st.colorSlots[name];
+    await applyColorChanges(cur, [{ name, from, to: hex }]);
+}
+
+/** The lists of the settings changed, or a chat was opened: characters that hold a slot of the list take its color. */
+async function syncOpenChatColors() {
+    const cur = current();
+    if (!cur) return;
+    const changes = syncColors(cur.snap.state, settings().colors);
+    if (changes.length) await applyColorChanges(cur, changes);
 }
 
 async function ask(title, value = '') {
@@ -678,7 +707,7 @@ function tabEstado(st) {
         Object.keys(st.colors || {}).length ? card([label('Dialogue colors in this chat'), ...Object.entries(st.colors).map(([name, hex]) => {
             const inp = el('input', { type: 'color', 'aria-label': 'Color of ' + name, onchange: (e) => recolor(name, String(e.target.value).toUpperCase()) }); inp.value = String(hex).toLowerCase();
             return el('div', { class: 'rqo-row' }, [inp, el('span', { text: ' ' + name + '  ' }), el('span', { class: 'rqo-muted', text: hex })]);
-        }), el('div', { class: 'rqo-muted', text: 'Changes the color from the next reply on. Lines already written keep the old one.' })]) : null,
+        }), el('div', { class: 'rqo-muted', text: 'Lines already written change too. A color picked here stays with this character in this chat, whatever the list in the settings says.' })]) : null,
         st.relationship.length ? card([label('Relationship'), ...st.relationship.map((r) => row(r.npc + ':', r.value))]) : null,
         card([label('Timeline'), ...(st.timeline.length ? st.timeline.map((t) => el('div', { class: 'rqo-tl' }, [el('b', { class: 'rqo-accent', text: (t.day ? 'Day ' + t.day + ' · ' : '') + (t.date || '') }), el('span', { text: t.text })])) : [el('div', { class: 'rqo-muted', text: 'empty' })])]),
     ];
@@ -834,12 +863,12 @@ function addSettings() {
         check('rqo_reuse', 'reuseOnSwipe', 'On swipe, reuse the briefing (does not pay for the orchestrator again)'),
         el('div', { class: 'rqo-field' }, [
             el('b', { text: 'Dialogue colors' }),
-            el('div', { class: 'rqo-muted', text: 'Color 1 goes to the first woman (or man) who speaks in a chat, color 2 to the second, and so on. A character keeps its color for the whole chat; change one already in use in the panel, tab State.' }),
+            el('div', { class: 'rqo-muted', text: 'Color 1 goes to the first woman (or man) who speaks in a chat, color 2 to the second, and so on. A character keeps its color for the whole chat; change one already in use in the panel, tab State. Changing a color here also changes it in the open chat, for the character that holds that slot.' }),
             ...['f', 'm'].map((g) => el('div', { class: 'rqo-row' }, [
                 el('span', { text: g === 'f' ? 'Women' : 'Men' }),
-                ...palette(s.colors)[g].map((hex, k) => { const inp = el('input', { type: 'color', id: `rqo_color_${g}${k + 1}`, title: `${g === 'f' ? 'Female' : 'Male'} ${k + 1}`, 'aria-label': `${g === 'f' ? 'Female' : 'Male'} color ${k + 1}`, onchange: (e) => { const cur = palette(s.colors); cur[g][k] = String(e.target.value).toUpperCase(); s.colors = cur; saveSettings(); } }); inp.value = hex.toLowerCase(); return inp; }),
+                ...palette(s.colors)[g].map((hex, k) => { const inp = el('input', { type: 'color', id: `rqo_color_${g}${k + 1}`, title: `${g === 'f' ? 'Female' : 'Male'} ${k + 1}`, 'aria-label': `${g === 'f' ? 'Female' : 'Male'} color ${k + 1}`, onchange: (e) => { const cur = palette(s.colors); cur[g][k] = String(e.target.value).toUpperCase(); s.colors = cur; saveSettings(); syncOpenChatColors(); } }); inp.value = hex.toLowerCase(); return inp; }),
             ])),
-            btn('Reset the colors', () => { delete s.colors; saveSettings(); document.getElementById('rqo_settings')?.remove(); addSettings(); }, 'rqo-small'),
+            btn('Reset the colors', () => { delete s.colors; saveSettings(); syncOpenChatColors(); document.getElementById('rqo_settings')?.remove(); addSettings(); }, 'rqo-small'),
         ]),
         btn('Reload the profile and preset lists', () => { document.getElementById('rqo_settings')?.remove(); addSettings(); }),
     ]);
@@ -861,7 +890,7 @@ function init() {
         // nothing of the chat that was open may show or act in the one being opened: the call in flight, the log, the one-shot commands
         cancelRun('The chat changed');
         runs.length = 0; live = null; clearInterval(liveTimer); forceRerun = false; skipOnce = false;
-        pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'State loaded' : 'No briefing yet'); renderPanel(); });
+        pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'State loaded' : 'No briefing yet'); renderPanel(); syncOpenChatColors(); });
     for (const name of ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED']) if (ev[name]) c.eventSource.on(ev[name], () => renderPanel());
     if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, () => cancelRun('SillyTavern stopped the generation (stop button or Esc)'));
     if (ev.GENERATION_ENDED) c.eventSource.on(ev.GENERATION_ENDED, () => inject(''));
