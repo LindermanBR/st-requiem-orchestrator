@@ -247,7 +247,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.5';
+export const VERSION = '0.8.6';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -581,7 +581,7 @@ export function buildBriefing(state, out) {
         for (const f of said) lines.push('- ' + f.text + (f.times > 1 ? ` (said ${f.times} times)` : ''));
     }
     if (state.directives.length) { lines.push(''); lines.push('STANDING PLAYER DIRECTIVES'); for (const d of state.directives) lines.push('- ' + d.text); }
-    if (state.vetoes.length) { lines.push(''); lines.push('NEVER IN THIS REPLY'); for (const v of state.vetoes) lines.push('- ' + v.text); }
+    if (state.vetoes.length) { lines.push(''); lines.push('NEVER IN THIS REPLY (for the NPCs and the narration; what the player wrote for their own character still happens)'); for (const v of state.vetoes) lines.push('- ' + v.text); }
     if (state.plot.denied.length) { lines.push(''); lines.push('NOT IN THIS REPLY (the player set it aside for now; it may come later)'); for (const d of state.plot.denied) lines.push('- ' + d.text + (d.reason ? ' (' + d.reason + ')' : '')); }
     const colors = Object.entries(state.colors || {});
     if (colors.length) { lines.push(''); lines.push('DIALOGUE COLORS (one per character for the whole chat: copy the hex exactly)'); for (const [n, h] of colors) lines.push('- ' + n + ': ' + h); }
