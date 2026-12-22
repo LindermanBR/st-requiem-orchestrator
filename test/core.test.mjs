@@ -78,6 +78,18 @@ assert.ok(C.buildBriefing(st, { mode: 'ooc_reply', ooc_reply: 'Paused.' }).inclu
     const vt = C.buildTranscript([{ name: 'Ashley', mes: 'x', extra: { [C.VOID_KEY]: true, [C.VOID_REASON_KEY]: 'Alec never said it out loud' } }], 0, 30);
     assert.ok(vt.includes('refused in it: Alec never said it out loud; nothing else in it was refused'));
 }
+{   // a directive or veto the player deleted in the panel leaves every snapshot and cannot be added back by the model
+    const mk = () => ({ extra: { [C.SNAP_KEY]: { state: Object.assign(C.emptyState(), { vetoes: [{ text: 'covering herself as the answer', turn: 4, scope: 'scene' }] }) } } });
+    const chat = [mk(), { mes: 'x' }, mk()];
+    C.removeRule(chat, 'vetoes', 'Covering herself as the answer');
+    assert.equal(chat[0].extra[C.SNAP_KEY].state.vetoes.length, 0);
+    assert.equal(chat[2].extra[C.SNAP_KEY].state.vetoes.length, 0);
+    const again = C.applyOutput(chat[0].extra[C.SNAP_KEY].state, { changes: [{ op: 'add_veto', text: 'covering herself as the answer' }] }, 5, { playerRules: true });
+    assert.equal(again.state.vetoes.length, 0);
+    assert.deepEqual(C.stateForModel(again.state).deleted_by_player.vetoes, ['Covering herself as the answer']);
+    C.restoreRule(chat, 'vetoes', 'covering herself as the answer');
+    assert.equal(chat[0].extra[C.SNAP_KEY].state.removed.length, 0);
+}
 const t = C.buildTranscript([{ name: 'Ashley', mes: 'Hi <details><summary>Plot Momentum</summary>x</details>' }, { is_user: true, name: 'Alec', mes: 'yo' }], 1, 30);
 assert.ok(!t.includes('Plot Momentum') && t.includes('[#1] PLAYER (Alec)'));
 const pay = C.buildUserPayload({ card: { charName: 'Ashley', userName: 'Alec', description: 'd' }, state: st, isFirst: false, transcript: t, lastReplyIndex: 0, userIndex: 1, choices: { sel: ['B'], neg: { A: 'no' }, custom: 'she leaves' }, rejected: { reason: 'sofa', text: 'bad' }, mode: 'scene' });
