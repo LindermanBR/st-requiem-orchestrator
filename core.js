@@ -246,6 +246,9 @@ export function leftPlace(was, now) {
 
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
+/** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
+export const VERSION = '0.8.5';
+
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
     m: ['#E5484D', '#D98245', '#A9C23F', '#3DBE6C', '#1FA8A0'],

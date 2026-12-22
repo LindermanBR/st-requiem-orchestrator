@@ -111,6 +111,7 @@ console.log('core tests ok; system prompt chars:', sys.length);
     for (const k of ['display_name', 'js', 'version']) if (!m[k]) throw new Error('manifest.json: missing ' + k);
     for (const k of ['js', 'css']) if (m[k] && !fs.existsSync(new URL('../' + m[k], import.meta.url))) throw new Error('manifest.json: file not found: ' + m[k]);
     if (!/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('manifest.json: bad version');
+    assert.equal(C.VERSION, m.version, 'core.js VERSION must equal manifest.json version');
     console.log('manifest ok', m.version);
 }
 

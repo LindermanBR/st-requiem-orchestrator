@@ -5,7 +5,7 @@
 import {
     SNAP_KEY, VOID_KEY, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
-    timeLabel, DEFAULT_SYSTEM, palette, syncColors,
+    timeLabel, DEFAULT_SYSTEM, palette, syncColors, VERSION,
 } from './core.js';
 
 const EXT = 'requiem_orchestrator';
@@ -243,7 +243,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
             const prof = profiles().find((x) => x.id === settings().profileId);
             const tk = (x) => Math.round(String(x || '').length / 4);
             snap.stats = { secs: Math.round((live.end - live.start) / 1000), out: outTokens(live), attempts: live.attempts.length + 1,
-                profile: prof?.name || '', model: prof?.model || '', preset: settings().presetName || '',
+                profile: prof?.name || '', model: prof?.model || '', preset: settings().presetName || '', ext: VERSION,
                 in: tk(live.system) + tk(live.payload), reasoning: tk(live.reasoning) + live.attempts.reduce((n, a) => n + tk(a.reasoning), 0) };
         }
         setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : 'Briefing ok');
@@ -484,7 +484,7 @@ function liveStart(payload, kind = 'Turn') {
     const system = systemText();
     live = { kind, start: Date.now(), end: 0, done: false, error: '', phase: '', reasoning: '', text: '', attempts: [], events: [], system, payload: String(withReasoningForm(payload, system)),
         backTo: activeTab === 'live' ? 'estado' : activeTab,
-        info: `${prof?.name || 'no profile'} · preset ${settings().presetName} · prompt ~${Math.round((system.length + String(payload).length) / 4)} tokens · response limit ${settings().maxTokens} tokens · streaming ${settings().stream ? 'on' : 'off'}` };
+        info: `${prof?.name || 'no profile'} · preset ${settings().presetName} · extension ${VERSION} · prompt ~${Math.round((system.length + String(payload).length) / 4)} tokens · response limit ${settings().maxTokens} tokens · streaming ${settings().stream ? 'on' : 'off'}` };
     runs.unshift(live); runs.length = Math.min(runs.length, 10);
     liveUpdate({ phase: 'Building the request…' });
     clearInterval(liveTimer);
@@ -561,7 +561,7 @@ async function copyText(text) {
 /** Every orchestrated turn of this chat in one text: read from the snapshots saved in the messages, so it survives a reload. */
 function chatLogText() {
     const c = ctx(); const chat = c.chat || [];
-    const out = [`=== Requiem Orchestrator · full chat log · ${c.name2 || ''} · exported ${new Date().toLocaleString()} ===`];
+    const out = [`=== Requiem Orchestrator · full chat log · ${c.name2 || ''} · exported ${new Date().toLocaleString()} · extension ${VERSION} now ===`];
     let last = null; let turns = 0;
     chat.forEach((m, i) => {
         const snap = m?.extra?.[SNAP_KEY];
@@ -571,7 +571,7 @@ function chatLogText() {
         const st = snap.stats;
         const rm = r >= 0 ? chat[r] : null;
         const secs = (a, b) => { const d = (new Date(b) - new Date(a)) / 1000; return Number.isFinite(d) && d >= 0 ? Math.round(d) + 's' : '?'; };
-        const orchLine = st ? `ORCHESTRATOR: ${st.profile || '(profile not saved)'}${st.model ? ' (' + st.model + ')' : ''}${st.preset ? ' · preset ' + st.preset : ''} · ${st.secs}s · input ~${st.in ?? '?'}t · reasoning ~${st.reasoning ?? '?'}t · answer ~${st.in != null ? st.out - (st.reasoning || 0) : '?'}t · output total ~${st.out}t · ${st.attempts} call${st.attempts > 1 ? 's' : ''} (tokens estimated from text length)` : 'ORCHESTRATOR: (no stats saved)';
+        const orchLine = st ? `ORCHESTRATOR: ${st.profile || '(profile not saved)'}${st.model ? ' (' + st.model + ')' : ''}${st.preset ? ' · preset ' + st.preset : ''}${st.ext ? ' · extension ' + st.ext : ''} · ${st.secs}s · input ~${st.in ?? '?'}t · reasoning ~${st.reasoning ?? '?'}t · answer ~${st.in != null ? st.out - (st.reasoning || 0) : '?'}t · output total ~${st.out}t · ${st.attempts} call${st.attempts > 1 ? 's' : ''} (tokens estimated from text length)` : 'ORCHESTRATOR: (no stats saved)';
         const storyLine = rm ? `STORYTELLER: ${rm.extra?.model || '(model not saved)'}${rm.extra?.api ? ' via ' + rm.extra.api : ''} · whole turn ${secs(rm.gen_started, rm.gen_finished)} (orchestrator included) · reply ${rm.extra?.token_count ?? '?'}t` : 'STORYTELLER: (no reply in the chat)';
         out.push('', '', `################ TURN ${turns} · player message #${i}` + (m.extra?.[VOID_KEY] ? ' · VOID' : '') + (st ? ` · ${st.secs}s · ${st.out}t` + (st.attempts > 1 ? ` · ${st.attempts} calls` : '') : '') + ` · ${new Date(snap.at).toLocaleString()} ################`,
             orchLine, storyLine,
