@@ -3,7 +3,7 @@
 // The storyteller (your normal chat model and preset) only writes the prose.
 
 import {
-    SNAP_KEY, VOID_KEY, VOID_REASON_KEY, removeRule, restoreRule, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
+    SNAP_KEY, VOID_KEY, VOID_REASON_KEY, removeRule, setRuleOff, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
     timeLabel, DEFAULT_SYSTEM, palette, syncColors, VERSION,
 } from './core.js';
@@ -802,8 +802,8 @@ function tabTent(st) {
 function tabRegras(st) {
     const block = (title, key, hint) => [
         el('b', { text: title }),
-        ...(st[key].length ? st[key].map((d, i) => card([el('div', { class: 'rqo-between' }, [el('span', { text: d.text + (key === 'vetoes' ? (d.scope === 'scene' ? ' · this scene only' + (d.where ? ' (' + d.where + ')' : '') : ' · always') : '') }), btn('Delete', () => mutate(() => removeRule(ctx().chat, key, d.text)), 'rqo-small')])])) : [el('div', { class: 'rqo-muted', text: 'none' })]),
-        btn('Add', async () => { const t = await ask(hint); if (t) mutate((s) => { restoreRule(ctx().chat, key, t); s[key].push(key === 'vetoes' ? { text: t, turn: -1, scope: 'story' } : { text: t, turn: -1 }); }); }),
+        ...(st[key].length ? st[key].map((d, i) => card([el('div', { class: 'rqo-between' }, [el('span', { text: d.text + (key === 'vetoes' ? (d.scope === 'scene' ? ' · this scene only' + (d.where ? ' (' + d.where + ')' : '') : ' · always') : '') }), el('span', {}, [btn(d.off ? 'Inactive' : 'Active', () => mutate(() => setRuleOff(ctx().chat, key, d.text, !d.off)), 'rqo-small'), btn('Delete', () => mutate(() => removeRule(ctx().chat, key, d.text)), 'rqo-small')])])])) : [el('div', { class: 'rqo-muted', text: 'none' })]),
+        btn('Add', async () => { const t = await ask(hint); if (t) mutate((s) => { s[key].push(key === 'vetoes' ? { text: t, turn: -1, scope: 'story' } : { text: t, turn: -1 }); }); }),
     ];
     return [
         el('div', { class: 'rqo-muted', text: 'They come from your OOCs and from the replies you invalidated. A "this scene only" veto goes away by itself when the story leaves that situation; an "always" veto stays until you delete it.' }),

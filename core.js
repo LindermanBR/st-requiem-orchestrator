@@ -158,7 +158,6 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
             case 'add_directive': {
                 const text = str(c.text, 300);
                 if (!playerRules) { log.push('directive ignored (the player wrote no out-of-character note this turn; card notes are not directives): ' + text); break; }
-                if (wasRemoved(state, 'directives', text)) { log.push('directive ignored (the player deleted it in the panel): ' + text); break; }
                 if (text && !state.directives.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.directives.push({ text, turn });
                 break;
             }
@@ -171,7 +170,6 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
             case 'add_veto': {
                 const text = str(c.text, 300);
                 if (!playerRules) { log.push('veto ignored (the player rejected nothing this turn): ' + text); break; }
-                if (wasRemoved(state, 'vetoes', text)) { log.push('veto ignored (the player deleted it in the panel): ' + text); break; }
                 // scope "scene": a correction about the situation it came from, dropped when the story leaves it. "story": never, until the player lifts it.
                 const scope = c.scope === 'story' ? 'story' : 'scene';
                 if (text && !state.vetoes.some((d) => d.text.toLowerCase() === text.toLowerCase())) state.vetoes.push({ text, turn, scope, ...(scope === 'scene' ? { where: str(state.scene.location, 200) } : {}) });
@@ -251,7 +249,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.12';
+export const VERSION = '0.8.13';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -327,27 +325,24 @@ export function applyChoices(state, choices) {
 
 // ---------- snapshots: every message carries the state that produced it ----------
 
-const wasRemoved = (state, key, text) => (state.removed || []).some((r) => r.key === key && r.text.toLowerCase() === String(text).toLowerCase());
-
 /** The player deleted a directive or a veto in the panel. A plan can be rebuilt from any earlier snapshot, so it goes out of
- *  every snapshot of the chat, and each one remembers the deletion: the model cannot put the same rule back. */
+ *  every snapshot of the chat. Nothing stops the model from writing it again: to silence a rule for good, switch it off. */
 export function removeRule(chat, key, text) {
     const t = String(text ?? '').toLowerCase();
     for (const m of chat || []) {
         const st = m?.extra?.[SNAP_KEY]?.state;
-        if (!st || !Array.isArray(st[key])) continue;
-        st[key] = st[key].filter((d) => String(d.text).toLowerCase() !== t);
-        st.removed = Array.isArray(st.removed) ? st.removed : [];
-        if (!wasRemoved(st, key, text)) st.removed.push({ key, text: String(text) });
+        if (st && Array.isArray(st[key])) st[key] = st[key].filter((d) => String(d.text).toLowerCase() !== t);
     }
 }
 
-/** The player wrote the rule again by hand: the earlier deletion no longer stands. */
-export function restoreRule(chat, key, text) {
+/** The player switched a directive or a veto off (or on again) in the panel, in every snapshot of the chat.
+ *  An inactive rule stays on file, so the model adding the same text changes nothing, but neither model receives it. */
+export function setRuleOff(chat, key, text, off) {
     const t = String(text ?? '').toLowerCase();
     for (const m of chat || []) {
         const st = m?.extra?.[SNAP_KEY]?.state;
-        if (st && Array.isArray(st.removed)) st.removed = st.removed.filter((r) => !(r.key === key && r.text.toLowerCase() === t));
+        if (!st || !Array.isArray(st[key])) continue;
+        for (const d of st[key]) if (String(d.text).toLowerCase() === t) { if (off) d.off = true; else delete d.off; }
     }
 }
 
@@ -512,8 +507,8 @@ export function stateForModel(state) {
     const s = clone(state);
     delete s.nextFact;
     delete s.colors; delete s.colorSlots;   // the code's business: the model never needs them
-    if (Array.isArray(s.removed) && s.removed.length) s.deleted_by_player = { directives: s.removed.filter((r) => r.key === 'directives').map((r) => r.text), vetoes: s.removed.filter((r) => r.key === 'vetoes').map((r) => r.text) };
-    delete s.removed;
+    delete s.removed;   // 0.8.12 kept deletions here
+    s.directives = s.directives.filter((d) => !d.off); s.vetoes = s.vetoes.filter((d) => !d.off);   // switched off by the player: on file, never sent
     s.now = timeLabel(state) || 'not set yet';
     s.facts = s.facts.map((f) => ({ id: f.id, text: f.text, kind: f.kind, known_by: f.known_by, ...(f.times > 1 ? { said_times: f.times } : {}), ...(f.locked ? { locked_by_player: true } : {}) }));
     return s;
@@ -622,8 +617,9 @@ export function buildBriefing(state, out) {
         lines.push(''); lines.push('ALREADY SAID OUT LOUD BY THE PLAYER CHARACTER (the NPCs heard it and remember it; no NPC speaks or acts as if it had not been said)');
         for (const f of said) lines.push('- ' + f.text + (f.times > 1 ? ` (said ${f.times} times)` : ''));
     }
-    if (state.directives.length) { lines.push(''); lines.push('STANDING PLAYER DIRECTIVES'); for (const d of state.directives) lines.push('- ' + d.text); }
-    if (state.vetoes.length) { lines.push(''); lines.push('NEVER IN THIS REPLY (for the NPCs and the narration; what the player wrote for their own character still happens)'); for (const v of state.vetoes) lines.push('- ' + v.text); }
+    const dirs = state.directives.filter((d) => !d.off), vets = state.vetoes.filter((d) => !d.off);
+    if (dirs.length) { lines.push(''); lines.push('STANDING PLAYER DIRECTIVES'); for (const d of dirs) lines.push('- ' + d.text); }
+    if (vets.length) { lines.push(''); lines.push('NEVER IN THIS REPLY (for the NPCs and the narration; what the player wrote for their own character still happens)'); for (const v of vets) lines.push('- ' + v.text); }
     if (state.plot.denied.length) { lines.push(''); lines.push('NOT IN THIS REPLY (the player set it aside for now; it may come later)'); for (const d of state.plot.denied) lines.push('- ' + d.text + (d.reason ? ' (' + d.reason + ')' : '')); }
     const colors = Object.entries(state.colors || {});
     if (colors.length) { lines.push(''); lines.push('DIALOGUE COLORS (one per character for the whole chat: copy the hex exactly)'); for (const [n, h] of colors) lines.push('- ' + n + ': ' + h); }
