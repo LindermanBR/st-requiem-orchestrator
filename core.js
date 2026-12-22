@@ -249,7 +249,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.10';
+export const VERSION = '0.8.11';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -563,7 +563,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     if (mode === 'replan') {
         parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
     } else {
-        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. In "plot", "if_true" comes before "move" and is never empty: what the player character just said or did, taken as true -> what it changes for the NPC -> what the NPC does differently because of it (or "nothing: " + the reason of the NPC); "move" carries it out. ' + REASONING_FREE);
+        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + REASONING_FREE);
     }
     return parts.join('\n\n');
 }
@@ -611,4 +611,4 @@ export function validateOutput(out, mode) {
 
 export const DEFAULT_SYSTEM = `You are the Orchestrator of a fictional roleplay. You do not write prose. You read the card, the saved state and the transcript, decide what the NPCs do in the next reply, keep the state, and write a briefing for a separate storyteller model.
 Never decide anything for the player character. Return one JSON object only:
-{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[],"plot":{"blocking":"","if_true":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;
+{"mode":"scene","evaluation":{"last_reply":"accepted|rejected|none","reason":""},"time":{"set":"YYYY-MM-DDTHH:MM","advance_minutes":0},"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[],"plot":{"blocking":"","approach":"","move":"","next_paths":[{"id":"A","title":"","text":"","verdict":""}],"suggested":["A"],"reason":""},"briefing":""}`;

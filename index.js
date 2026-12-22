@@ -768,7 +768,7 @@ function tabPlot(st) {
     custom.value = ch.custom || '';
     return [
         el('div', { class: 'rqo-muted', text: 'Plan for the next beat. It stays here only, it does not go into the chat text. Adjust it if you want and send your normal message.' }),
-        card([row('Stage:', st.goals.stage), row('What blocks:', st.plot.blocking), row('If the player is right:', st.plot.if_true || '(not answered)'), row('Current approach:', st.plot.approach), row('Move this turn:', st.plot.move)]),
+        card([row('Stage:', st.goals.stage), row('What blocks:', st.plot.blocking), ...(st.plot.if_true ? [row('If the player is right:', st.plot.if_true)] : []), row('Current approach:', st.plot.approach), row('Move this turn:', st.plot.move)]),
         el('b', { text: 'Paths' }),
         ...(paths.length ? paths : [el('div', { class: 'rqo-muted', text: 'No path suggested.' })]),
         st.plot.reason && el('div', { class: 'rqo-muted', text: 'Reason for the suggestion: ' + st.plot.reason }),
