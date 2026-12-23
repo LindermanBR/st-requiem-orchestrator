@@ -33,6 +33,7 @@ const C = {
 globalThis.SillyTavern = { getContext: () => C };
 await import('../index.js');
 C.extensionSettings.requiem_orchestrator.profileId = 'p1';
+C.extensionSettings.requiem_orchestrator.pathsMode = 'briefing';   // the 1.0 behaviour; the second call is tested at the end
 handlers.ar.forEach((f) => f());
 
 let aborted = false;
@@ -241,3 +242,34 @@ assert.ok(full.includes('INVALIDATED (3)') && full.includes('1. reason: she fetc
 
 console.log('extension tests ok;', calls.length, 'orchestrator calls');
 assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \| \d+s \| [\d.]+t$/);
+
+// 1.1.0 beta: paths made by a second call, after the reply
+{
+    const S = C.extensionSettings.requiem_orchestrator;
+    S.pathsMode = 'after'; S.pathsProfileId = 'p2'; C.extensionSettings.connectionManager.profiles.push({ id: 'p2', name: 'DeepSeek Flash' });
+    const n = calls.length;
+    chat.push({ name: 'Alec', is_user: true, mes: 'I follow her outside.' });
+    nextAnswer = (k) => (k === n + 1 ? answer({}) : JSON.stringify({ plot: { next_paths: [{ id: 'A', title: 'Porch', text: 'Ashley sits on the porch rail.', verdict: 'v' }], suggested: ['A'], reason: 'after the reply' } }));
+    await run('normal');
+    await new Promise((r) => setTimeout(r, 60));   // the paths call runs in the background, after the reply
+    const mine = chat[chat.length - 1].extra.requiem_orch;
+    assert.equal(calls.length, n + 2, 'one call for the briefing, one for the paths');
+    assert.ok(calls[n].messages[1].content.includes('The paths are made in a separate call after the reply'));
+    assert.equal(calls[n].id, 'p1'); assert.equal(calls[n + 1].id, 'p2', 'the paths call uses its own profile');
+    assert.ok(calls[n + 1].messages[1].content.includes('TASK: PATHS') && calls[n + 1].messages[1].content.includes('reply ' + (chat.length - 1)), 'the paths call reads the reply');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(mine.state.plot.paths.map((p) => p.title), ['Porch'], 'the paths come from the second call, not from the briefing call');
+    assert.equal(chat[chat.length - 2].extra.requiem_orch.state.plot.paths[0].title, 'Porch', 'both copies of the snapshot carry them');
+    assert.ok(mine.pathsCall && mine.pathsCall.profile === 'DeepSeek Flash');
+    assert.match(document.getElementById('rqo_status').textContent, /^Paths ready/);
+    // manual: no second call until asked
+    S.pathsMode = 'manual';
+    const m = calls.length;
+    chat.push({ name: 'Alec', is_user: true, mes: 'I sit next to her.' });
+    nextAnswer = () => answer({});
+    await run('normal');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(calls.length, m + 1);
+    assert.equal(chat[chat.length - 1].extra.requiem_orch.state.plot.paths.length, 0);
+    console.log('paths-after-reply tests ok');
+}

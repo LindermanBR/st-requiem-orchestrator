@@ -265,7 +265,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -538,7 +538,7 @@ export function withReasoningForm(payload, system) {
     return String(system || '').includes('<reasoning_form>') ? String(payload).replace(REASONING_FREE, REASONING_FORM) : payload;
 }
 
-export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, anchor, mode }) {
+export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, anchor, mode, pathsLater = false }) {
     const parts = [];
     parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario].filter(Boolean).join('\n\n') + '\n</card>');
     parts.push('<persona>\nPlayer character: ' + (card.userName || '') + '\n' + (card.persona || '(no persona text)') + '\n</persona>');
@@ -600,9 +600,9 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         parts.push('<if_rejected>\n' + lines.join('\n') + '\n</if_rejected>');
     }
     if (mode === 'replan') {
-        parts.push('TASK: REPLAN. Nothing new happened. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}} with fresh paths, different from the ones in <state>.');
+        parts.push('TASK: PATHS. The newest reply in the transcript is already written and nothing happened after it. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}}: the paths for the next beat, each one starting from where that reply left the scene' + (state.plot?.paths?.length ? ', different from the ones in <state>' : '') + '. Inside JSON strings never use the double quote character.');
     } else {
-        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + REASONING_FREE);
+        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + (pathsLater ? 'The paths are made in a separate call after the reply: leave plot.next_paths, plot.suggested and plot.reason out. ' : '') + REASONING_FREE);
     }
     return parts.join('\n\n');
 }

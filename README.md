@@ -28,6 +28,7 @@ The extension holds no roleplay rules. How a move is decided belongs to the orch
   - **Log**: the call in flight, live; the last calls; *Download the full chat log* (every turn in one text file).
 - **Wand menu**: invalidate the last reply (with a reason), redo the briefing, skip the orchestrator for one turn.
 - The orchestrator runs when you send a message. A swipe reuses the briefing and does not call it again.
+- **Paths (beta, 1.1):** by default the paths are made by a second call after the reply is written, in the background, so they start from what the storyteller actually wrote. In the settings you can give that call its own model, limit how many messages it reads, go back to one call, or make paths only on request. In this mode a swipe makes the paths again.
 - A reply rejected with an `((OOC))` note is voided together with the note: the storyteller no longer receives them and the scene goes back to the last accepted reply.
 - Directives and vetoes are only added on a turn where the player gave one: an `((OOC))` note, an invalidated reply or a path decision.
 - Dialogue colors are handed out by the extension, one per character for the whole chat. The lists are in the settings.
