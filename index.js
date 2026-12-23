@@ -439,9 +439,11 @@ async function cmdReplan() {
         delete c.chatMetadata[CHOICES_KEY];
         await c.saveChat?.(); c.saveMetadata?.();
         liveStop('');
+        setStatus('ok', live ? `Paths redone | ${Math.round((live.end - live.start) / 1000)}s` : 'Paths redone');
     } catch (err) {
         console.error('[Requiem Orchestrator]', err);
         liveStop(userAborted ? 'Cancelled by you.' : (err?.message || String(err)));
+        setStatus('error', userAborted ? 'Cancelled' : 'Paths not redone: ' + (err?.message || err));
         if (!userAborted) notify('error', 'Could not redo the paths: ' + (err?.message || err));
     } finally {
         running = null;
