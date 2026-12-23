@@ -38,14 +38,15 @@
 .rqo-label { font-size: 0.8em; opacity: 0.7; }
 .rqo-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .rqo-between { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.rqo-between > :last-child:not(:first-child) { flex-shrink: 0; white-space: nowrap; }
 .rqo-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .rqo-tl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; }
 .rqo-accent { color: var(--SmartThemeQuoteColor, #e8a24a); }
 .rqo-ok { color: #7fd1a6; }
 .rqo-bad { color: #f0a5a5; }
 .rqo-tag { font-size: 0.8em; font-weight: 700; opacity: 0.85; white-space: nowrap; }
-.rqo-btn { min-height: 40px; margin: 0; width: auto; padding: 0 14px; }
-.rqo-btn.rqo-small { min-height: 32px; padding: 0 10px; font-size: 0.85em; display: inline-flex; margin-left: 4px; }
+.rqo-btn { min-height: 40px; margin: 0; width: auto; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; flex-shrink: 0; }
+.rqo-btn.rqo-small { min-height: 32px; padding: 0 10px; font-size: 0.85em; margin-left: 4px; align-self: flex-start; }
 .rqo-btn.rqo-on { border-color: var(--SmartThemeQuoteColor, #e8a24a); color: var(--SmartThemeQuoteColor, #e8a24a); }
 .rqo-btn.rqo-neg { border-color: #c05a5a; color: #f0a5a5; }
 .rqo-ta { min-height: 60px; resize: vertical; width: 100%; box-sizing: border-box; }

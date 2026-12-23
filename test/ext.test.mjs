@@ -81,6 +81,17 @@ for (let i = 0; i < 7; i++) { document.querySelectorAll('.rqo-tab')[i].click(); 
     [...document.querySelectorAll('#rqo_body button')].find((b) => b.textContent === 'Edit').click();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(live().state.scene.location, before);
+    // 1.0.0: the edit reaches both copies of the turn's snapshot (player message and reply), so a swipe keeps it
+    popupAnswer = 'Twin place';
+    [...document.querySelectorAll('#rqo_body button')].find((b) => b.textContent === 'Edit').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(chat[1].extra.requiem_orch.state.scene.location, 'Twin place');
+    assert.equal(chat[2].extra.requiem_orch.state.scene.location, 'Twin place');
+    await run('swipe');
+    assert.equal(live().state.scene.location, 'Twin place', 'a swipe does not undo an edit made in the panel');
+    popupAnswer = before;
+    [...document.querySelectorAll('#rqo_body button')].find((b) => b.textContent === 'Edit').click();
+    await new Promise((r) => setTimeout(r, 20));
     popupAnswer = null;
 }
 [...document.querySelectorAll('.rqo-tab')].find((t) => t.textContent === 'Plot').click();

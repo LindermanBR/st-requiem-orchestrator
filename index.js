@@ -1,4 +1,4 @@
-// Requiem Orchestrator - SillyTavern extension (beta).
+// Requiem Orchestrator - SillyTavern extension.
 // An orchestrator model reads the scene, keeps the state and writes a briefing.
 // The storyteller (your normal chat model and preset) only writes the prose.
 
@@ -20,6 +20,7 @@ let forceRerun = false;      // set by "Redo the briefing"
 let skipOnce = false;        // set by "Skip the orchestrator this turn"
 let running = null;          // AbortController of the orchestrator call in flight
 let userAborted = false;     // the player stopped the orchestrator call
+let replanning = null;       // promise of a "Redo the paths" call in flight
 let live = null;             // { start, phase, reasoning, text, info } while a call is in flight
 let liveTimer = null;
 let livePaint = null;        // pending throttled repaint of the live view
@@ -272,6 +273,8 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
     const chat = c.chat;
     if (!chat?.length) { inject(''); return; }
     const last = chat.length - 1;
+    // a "Redo the paths" still in flight belongs to the turn that is now over: it stops before this one starts
+    if (replanning) { cancelRun('A new generation started'); await replanning; }
 
     try {
         if (type === 'continue') {
@@ -345,10 +348,20 @@ function onMessageReceived(messageId) {
 
 function current() { const c = ctx(); return c.chat ? findSnapshot(c.chat, c.chat.length) : null; }
 
+/** A turn's snapshot is saved on the player message and on the reply (same id). What the player changes in the panel goes
+ *  to both copies, so a swipe, which starts again from the player message's copy, does not undo it. */
+function syncTwins(snap) {
+    for (const m of ctx().chat || []) {
+        const s = m?.extra?.[SNAP_KEY];
+        if (s && s !== snap && s.id === snap.id) { s.state = clone(snap.state); s.briefing = snap.briefing; }
+    }
+}
+
 async function mutate(fn) {
     const cur = current();
     if (!cur) return;
     fn(cur.snap.state);
+    syncTwins(cur.snap);
     await ctx().saveChat?.();
     renderPanel();
 }
@@ -360,6 +373,7 @@ async function applyColorChanges(cur, changes) {
         if (from && cur.snap.briefing) cur.snap.briefing = cur.snap.briefing.split('- ' + name + ': ' + from).join('- ' + name + ': ' + to);
     }
     if (pendingSnap?.id === cur.snap.id) pendingSnap = clone(cur.snap);
+    syncTwins(cur.snap);
     await ctx().saveChat?.();
     renderPanel();
 }
@@ -421,11 +435,16 @@ async function cmdRedoBriefing() {
 
 function cmdSkip() { skipOnce = true; notify('info', 'The orchestrator will not run on the next generation.'); }
 
-async function cmdReplan() {
+function cmdReplan() {
+    if (running) { notify('info', 'The orchestrator is busy. Try again when it finishes.'); return replanning; }
+    replanning = replan().finally(() => { replanning = null; });
+    return replanning;
+}
+
+async function replan() {
     const c = ctx();
     const cur = current();
     if (!cur) { notify('warning', 'This chat has no state yet.'); return; }
-    if (running) return;
     running = new AbortController(); userAborted = false;
     const toast = notify('info', 'Redoing the paths…', { timeOut: 0, extendedTimeOut: 0 });
     try {
@@ -436,6 +455,7 @@ async function cmdReplan() {
         const { out } = await askOrchestrator(payload, 'replan', running.signal);
         const { state } = applyOutput(cur.snap.state, { plot: out.plot }, cur.snap.turn);
         cur.snap.state.plot = state.plot;
+        syncTwins(cur.snap);
         delete c.chatMetadata[CHOICES_KEY];
         await c.saveChat?.(); c.saveMetadata?.();
         liveStop('');
@@ -792,7 +812,7 @@ function tabPlot(st) {
 function planSummary(ch) {
     const neg = Object.keys(ch.neg);
     let t = ch.sel.length ? 'follow ' + ch.sel.join(' + ') + (ch.custom.trim() ? ', complemented by your custom path' : '') : (ch.custom.trim() ? 'only your custom path, the AI paths are ignored' : 'nothing chosen by you: the orchestrator pick (marked ★) applies, minus the denied ones');
-    if (neg.length) t += '. Denied: ' + neg.join(', ') + ' (not suggested again in this scene)';
+    if (neg.length) t += '. Denied: ' + neg.join(', ') + ' (set aside for the next reply; marked Never: vetoed for the whole story)';
     return t + '.';
 }
 
@@ -847,7 +867,7 @@ function addWandItems() {
     if (document.getElementById('rqo_wand')) return;
     const menu = document.getElementById('extensionsMenu');
     if (!menu) return;
-    const item = (icon, text, fn) => el('div', { class: 'list-group-item flex-container flexGap5 interactable', tabindex: '0', onclick: fn }, [el('div', { class: 'fa-fw fa-solid ' + icon + ' extensionsMenuExtensionButton' }), el('span', { text })]);
+    const item = (icon, text, fn) => el('div', { class: 'list-group-item flex-container flexGap5 interactable', tabindex: '0', role: 'button', onclick: fn, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } } }, [el('div', { class: 'fa-fw fa-solid ' + icon + ' extensionsMenuExtensionButton' }), el('span', { text })]);
     menu.append(el('div', { id: 'rqo_wand', class: 'extension_container' }, [
         item('fa-ban', 'Orchestrator: invalidate the last reply', cmdInvalidate),
         item('fa-rotate', 'Orchestrator: redo the briefing', cmdRedoBriefing),
@@ -917,9 +937,4 @@ function init() {
     console.log('[Requiem Orchestrator] loaded');
 }
 
-globalThis.jQuery(() => {
-    const c = ctx();
-    const ev = c.eventTypes ?? c.event_types;
-    void c; void ev;
-    init();
-});
+globalThis.jQuery(init);

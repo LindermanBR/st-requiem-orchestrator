@@ -1,8 +1,8 @@
 // Requiem Orchestrator - core logic. No SillyTavern dependencies here, so it can be tested with plain Node.
 
 export const SNAP_KEY = 'requiem_orch';
-export const VOID_KEY = 'requiem_orch_void';
-export const VOID_REASON_KEY = 'requiem_orch_void_reason';   // why the player rejected it, in the player's words   // a message the player rejected: it never happened
+export const VOID_KEY = 'requiem_orch_void';                  // a message the player rejected: it never happened
+export const VOID_REASON_KEY = 'requiem_orch_void_reason';   // why the player rejected it, in the player's words
 export const LIMITS = { facts: 40, tried: 8, working: 5, timeline: 30, directives: 20, vetoes: 20, denied: 8 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -265,7 +265,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.15';
+export const VERSION = '1.0.0';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
