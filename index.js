@@ -211,7 +211,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         if (!choices && same && before.choices) choices = clone(before.choices);
         rejects = [...(same && Array.isArray(before.rejects) ? before.rejects : []), { reason: reject.reason || '', text: String(reject.text || '').slice(0, 6000), move: same ? (before.state?.plot?.move || '') : '' }];
     }
-    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: rejects, anchor, mode: 'scene', pathsLater: settings().pathsMode !== 'briefing' });
+    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: rejects, anchor, mode: 'scene', pathsLater: settings().pathsMode !== 'briefing', afterCall: settings().pathsMode === 'after', afterDone: !!prev?.snap?.after });
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
 
     running = new AbortController(); userAborted = false;
@@ -219,8 +219,9 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     liveStart(payload);
     try {
         const { out, reasoning, raw } = await askOrchestrator(payload, 'scene', running.signal);
-        const withChoices = clone(applyChoices(base, choices));
         const rejected = !!anchor && out?.evaluation?.last_reply === 'rejected';
+        // a reply the player rejects never becomes fact: what the second call recorded from it is left behind
+        const withChoices = clone(applyChoices(rejected && prev.snap.base ? prev.snap.base : base, choices));
         if (rejected) { withChoices.scene = clone(anchor.scene); withChoices.time = anchor.time; }
         const playerRules = !!rejects || !!choices || (u >= 0 && hasOoc(chat[u].mes));
         if (out && typeof out === 'object') { out.player = c.name1 || ''; out.palette = settings().colors; }
@@ -305,6 +306,8 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
             if (cached?.briefing && cached.src === hash(chat[u].mes) + ':' + (prev ? prev.snap.id : '0')) {
                 inject(cached.briefing);
                 pendingSnap = clone(cached);
+                // what the second call read out of the reply being replaced does not carry over to the new one
+                if (pendingSnap.base) { pendingSnap.state = clone(pendingSnap.base); delete pendingSnap.after; delete pendingSnap.pathsCall; }
                 setStatus('ok', 'Briefing reused');
                 return;
             }
@@ -359,7 +362,7 @@ function current() { const c = ctx(); return c.chat ? findSnapshot(c.chat, c.cha
 function syncTwins(snap) {
     for (const m of ctx().chat || []) {
         const s = m?.extra?.[SNAP_KEY];
-        if (s && s !== snap && s.id === snap.id) { s.state = clone(snap.state); s.briefing = snap.briefing; if (snap.pathsCall) s.pathsCall = clone(snap.pathsCall); }
+        if (s && s !== snap && s.id === snap.id) { s.state = clone(snap.state); s.briefing = snap.briefing; if (snap.base) s.base = clone(snap.base); if (snap.after) s.after = true; if (snap.pathsCall) s.pathsCall = clone(snap.pathsCall); }
     }
 }
 
@@ -367,6 +370,8 @@ async function mutate(fn) {
     const cur = current();
     if (!cur) return;
     fn(cur.snap.state);
+    // the copy from before the reply was read gets the same edit, so reading the reply again does not undo it
+    if (cur.snap.base) { try { fn(cur.snap.base); } catch { /* that line only exists after the reply */ } }
     syncTwins(cur.snap);
     await ctx().saveChat?.();
     renderPanel();
@@ -447,39 +452,54 @@ function cmdReplan(opts = {}) {
     return replanning;
 }
 
-/** The paths call: reads the chat as it stands (the reply included) and replaces only the paths. `auto`: started by the
- *  extension after a reply, so it stays quiet (no toast, the panel does not open). */
+// What the call made after the reply may write: what a reply can establish. Rules and refusals come from the player only.
+const AFTER_OPS = ['add_fact', 'update_fact', 'add_known_by', 'add_timeline', 'set_relationship', 'set_npc_goal', 'set_working'];
+
+/** The call made after a reply. With "after the reply" picked in the settings it reads the reply and records where it left
+ *  the scene and what it established, then makes the paths; otherwise it only makes the paths. It always starts from the
+ *  state as it was before the reply was read (snap.base), so running it again (a swipe, "Redo the paths") never stacks.
+ *  `auto`: started by the extension after a reply, so it stays quiet (no toast, the panel does not open). */
 async function replan({ auto = false } = {}) {
     const c = ctx();
     const s = settings();
     const cur = current();
     if (!cur) { if (!auto) notify('warning', 'This chat has no state yet.'); return; }
+    const full = s.pathsMode === 'after' && !c.chat[c.chat.length - 1]?.is_user;
     const profileId = s.pathsProfileId || s.profileId;
     running = new AbortController(); userAborted = false;
-    const toast = auto ? null : notify('info', 'Making the paths…', { timeOut: 0, extendedTimeOut: 0 });
+    const toast = auto ? null : notify('info', full ? 'Reading the reply…' : 'Making the paths…', { timeOut: 0, extendedTimeOut: 0 });
     try {
+        if (full && !cur.snap.base) cur.snap.base = clone(cur.snap.state);
+        const from = full ? cur.snap.base : cur.snap.state;
         const transcript = buildTranscript(c.chat, c.chat.length - 1, Number(s.pathsMessages) || 8);
         const lorebook = await lorebookText(c.chat, c.chat.length - 1, 0);
-        const payload = buildUserPayload({ lorebook, card: cardData(), state: cur.snap.state, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: 'replan' });
-        liveStart(payload, 'Paths', { quiet: auto, profileId, busy: 'Making the paths…' });
+        const payload = buildUserPayload({ lorebook, card: cardData(), state: from, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: full ? 'after' : 'replan' });
+        liveStart(payload, full ? 'After the reply' : 'Paths', { quiet: auto, profileId, busy: full ? 'Reading the reply…' : 'Making the paths…' });
         const { out } = await askOrchestrator(payload, 'replan', running.signal, profileId);
-        const { state } = applyOutput(cur.snap.state, { plot: out.plot }, cur.snap.turn);
-        cur.snap.state.plot = state.plot;
+        const plot = { next_paths: out.plot.next_paths, suggested: out.plot.suggested, reason: out.plot.reason };
+        if (full) {
+            const changes = (Array.isArray(out.changes) ? out.changes : []).filter((x) => AFTER_OPS.includes(x?.op));
+            const { state, log } = applyOutput(from, { scene: out.scene, cast: out.cast, changes, plot, player: c.name1 || '', palette: s.colors }, cur.snap.turn, { playerRules: false });
+            cur.snap.state = state; cur.snap.after = true; cur.snap.afterLog = log;
+        } else {
+            cur.snap.state.plot = applyOutput(cur.snap.state, { plot }, cur.snap.turn).state.plot;
+        }
         delete c.chatMetadata[CHOICES_KEY];
         liveStop('');
         if (live) {
             const prof = profiles().find((x) => x.id === profileId);
             const tk = (x) => Math.round(String(x || '').length / 4);
-            cur.snap.pathsCall = { secs: Math.round((live.end - live.start) / 1000), profile: prof?.name || '', model: prof?.model || '', in: tk(live.system) + tk(live.payload), out: outTokens(live), reasoning: String(live.reasoning || '').slice(0, 20000), raw: String(live.text || '').slice(0, 20000) };
+            cur.snap.pathsCall = { kind: live.kind, secs: Math.round((live.end - live.start) / 1000), profile: prof?.name || '', model: prof?.model || '', in: tk(live.system) + tk(live.payload), out: outTokens(live), reasoning: String(live.reasoning || '').slice(0, 20000), raw: String(live.text || '').slice(0, 20000) };
         }
         syncTwins(cur.snap);
         await c.saveChat?.(); c.saveMetadata?.();
-        setStatus('ok', live ? `Paths ready | ${Math.round((live.end - live.start) / 1000)}s` : 'Paths ready');
+        const head = full ? 'State and paths ready' : 'Paths ready';
+        setStatus('ok', live ? `${head} | ${Math.round((live.end - live.start) / 1000)}s` : head);
     } catch (err) {
         console.error('[Requiem Orchestrator]', err);
         liveStop(userAborted ? 'Cancelled.' : (err?.message || String(err)));
-        setStatus(userAborted ? 'idle' : 'error', userAborted ? 'Paths cancelled' : 'Paths failed: ' + (err?.message || err));
-        if (!userAborted) notify(auto ? 'warning' : 'error', 'Could not make the paths: ' + (err?.message || err) + (auto ? ' Open the Plot tab to try again.' : ''));
+        setStatus(userAborted ? 'idle' : 'error', userAborted ? 'Second call cancelled' : 'Second call failed: ' + (err?.message || err));
+        if (!userAborted) notify(auto ? 'warning' : 'error', 'The call after the reply failed: ' + (err?.message || err) + (auto ? ' Open the Plot tab to try again.' : ''));
     } finally {
         running = null;
         if (toast) globalThis.toastr?.clear?.(toast);
@@ -540,7 +560,7 @@ function liveStop(error) {
     clearTimeout(livePaint); livePaint = null;
     live.done = true; live.end = Date.now(); live.error = error || '';
     live.usage = usageText(live);
-    if (!error && activeTab === 'live' && live.kind !== 'Paths') activeTab = live.backTo;
+    if (!error && activeTab === 'live' && live.kind === 'Turn') activeTab = live.backTo;
     renderPanel();
 }
 
@@ -622,7 +642,7 @@ function chatLogText() {
             '', '--- ANSWER (JSON) ---', snap.raw || '(none saved)',
             '', '--- STATE CHANGE WARNINGS ---', (snap.log || []).join('\n') || '(none)',
             '', '--- FINAL BRIEFING ---', snap.briefing || '(none)',
-            ...(((rm?.extra?.[SNAP_KEY] || snap).pathsCall) ? ((p) => ['', `--- PATHS CALL (after the reply) · ${p.profile || '(profile not saved)'}${p.model ? ' (' + p.model + ')' : ''} · ${p.secs}s · input ~${p.in}t · output ~${p.out}t ---`, 'REASONING:', p.reasoning || '(none)', 'ANSWER:', p.raw || '(none)'])((rm?.extra?.[SNAP_KEY] || snap).pathsCall) : []),
+            ...(((rm?.extra?.[SNAP_KEY] || snap).pathsCall) ? ((p) => ['', `--- SECOND CALL, AFTER THE REPLY (${p.kind || 'Paths'}) · ${p.profile || '(profile not saved)'}${p.model ? ' (' + p.model + ')' : ''} · ${p.secs}s · input ~${p.in}t · output ~${p.out}t ---`, 'REASONING:', p.reasoning || '(none)', 'ANSWER:', p.raw || '(none)'])((rm?.extra?.[SNAP_KEY] || snap).pathsCall) : []),
             '', `--- STORYTELLER REPLY${r >= 0 ? ' #' + r + (chat[r].extra?.[VOID_KEY] ? ' · VOID' : '') : ''} ---`, r >= 0 ? String(chat[r].mes ?? '') : '(no reply in the chat)');
     });
     if (!turns) return '';
@@ -816,11 +836,11 @@ function tabPlot(st) {
         el('div', { class: 'rqo-muted', text: 'Plan for the next beat. It stays here only, it does not go into the chat text. Adjust it if you want and send your normal message.' }),
         card([row('Stage:', st.goals.stage), row('What blocks:', st.plot.blocking), ...(st.plot.if_true ? [row('If the player is right:', st.plot.if_true)] : []), row('Current approach:', st.plot.approach), row('Move this turn:', st.plot.move)]),
         el('b', { text: 'Paths' }),
-        ...(paths.length ? paths : [el('div', { class: 'rqo-muted', text: replanning ? 'Making the paths from the last reply…' : settings().pathsMode === 'manual' ? 'No paths yet. They are made when you ask.' : 'No paths yet.' })]),
+        ...(paths.length ? paths : [el('div', { class: 'rqo-muted', text: replanning ? 'Reading the last reply…' : settings().pathsMode === 'manual' ? 'No paths yet. They are made when you ask.' : 'No paths yet.' })]),
         st.plot.reason && el('div', { class: 'rqo-muted', text: 'Reason for the suggestion: ' + st.plot.reason }),
         card([el('label', { for: 'rqo_custom' }, [el('b', { text: 'Custom path (yours)' })]), custom, el('div', { class: 'rqo-muted', text: 'With no path chosen: the custom path replaces all. With a chosen path: the custom path complements it.' })], 'rqo-dash'),
         card([el('b', { text: 'What will apply: ' }), el('span', { id: 'rqo_plan', text: planSummary(ch) })]),
-        el('div', { class: 'rqo-row' }, [el('span', { class: 'rqo-ok', text: 'Saved automatically. Applies when you send your next message.' }), btn(paths.length ? 'Redo the paths' : 'Make the paths', () => cmdReplan())]),
+        el('div', { class: 'rqo-row' }, [el('span', { class: 'rqo-ok', text: 'Saved automatically. Applies when you send your next message.' }), btn(settings().pathsMode === 'after' ? 'Read the reply again' : paths.length ? 'Redo the paths' : 'Make the paths', () => cmdReplan())]),
         st.plot.denied.length ? card([label('Set aside for this reply'), ...st.plot.denied.map((d) => el('div', { text: '• ' + d.text + (d.reason ? ' (' + d.reason + ')' : '') }))]) : null,
     ];
 }
@@ -911,9 +931,9 @@ function addSettings() {
         field('rqo_preset', 'Orchestrator preset (Chat Completion Preset)', select('rqo_preset', presets.map((p) => [p, p]), s.presetName, (v) => { s.presetName = v; })),
         el('div', { class: 'rqo-muted', text: 'The storyteller is the normal chat model and preset (e.g. GLM + Requiem Storyteller).' }),
         field('rqo_hist', 'Messages it reads', number('rqo_hist', 'historyMessages')),
-        field('rqo_paths_mode', 'Paths for the next beat', select('rqo_paths_mode', [['after', 'After the reply, in the background (second call)'], ['briefing', 'With the briefing (one call, written before the reply)'], ['manual', 'Only when I ask in the Plot tab']], s.pathsMode, (v) => { s.pathsMode = v; })),
-        field('rqo_paths_profile', 'Model of the paths call (Connection Profile)', select('rqo_paths_profile', [['', 'Same as the orchestrator'], ...profiles().map((p) => [p.id, p.name])], s.pathsProfileId, (v) => { s.pathsProfileId = v; })),
-        field('rqo_paths_hist', 'Messages the paths call reads', number('rqo_paths_hist', 'pathsMessages')),
+        field('rqo_paths_mode', 'Paths for the next beat', select('rqo_paths_mode', [['after', 'After the reply: a second call reads it, updates the state and makes the paths'], ['briefing', 'With the briefing (one call, written before the reply)'], ['manual', 'Only when I ask in the Plot tab']], s.pathsMode, (v) => { s.pathsMode = v; })),
+        field('rqo_paths_profile', 'Model of the second call (Connection Profile)', select('rqo_paths_profile', [['', 'Same as the orchestrator'], ...profiles().map((p) => [p.id, p.name])], s.pathsProfileId, (v) => { s.pathsProfileId = v; })),
+        field('rqo_paths_hist', 'Messages the second call reads', number('rqo_paths_hist', 'pathsMessages')),
         field('rqo_max', 'Orchestrator response token limit (reasoning counts)', number('rqo_max', 'maxTokens')),
         field('rqo_fail', 'If the orchestrator fails', select('rqo_fail', [['stop', 'Stop and tell me'], ['last', 'Go on with the last briefing']], s.onFail, (v) => { s.onFail = v; })),
         check('rqo_stream', 'stream', 'Show the reasoning live in the panel (streaming)'),

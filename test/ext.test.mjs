@@ -243,33 +243,55 @@ assert.ok(full.includes('INVALIDATED (3)') && full.includes('1. reason: she fetc
 console.log('extension tests ok;', calls.length, 'orchestrator calls');
 assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \| \d+s \| [\d.]+t$/);
 
-// 1.1.0 beta: paths made by a second call, after the reply
+// 1.1.0 beta: a second call, after the reply, reads it: state from the reply + paths
 {
     const S = C.extensionSettings.requiem_orchestrator;
     S.pathsMode = 'after'; S.pathsProfileId = 'p2'; C.extensionSettings.connectionManager.profiles.push({ id: 'p2', name: 'DeepSeek Flash' });
+    const wait = () => new Promise((r) => setTimeout(r, 60));   // the second call runs in the background
+    const after = (fact, pos) => JSON.stringify({ scene: { location: 'Alpha House - Porch', present: ['Ashley', 'Alec'], physics: pos }, changes: [{ op: 'add_fact', text: fact, known_by: ['Ashley', 'Alec'] }, { op: 'add_veto', text: 'never a veto from here' }, { op: 'add_tried', approach: 'x' }], plot: { next_paths: [{ id: 'A', title: 'Porch', text: 'Ashley sits on the porch rail.', verdict: 'v' }], suggested: ['A'], reason: 'after the reply' } });
     const n = calls.length;
     chat.push({ name: 'Alec', is_user: true, mes: 'I follow her outside.' });
-    nextAnswer = (k) => (k === n + 1 ? answer({}) : JSON.stringify({ plot: { next_paths: [{ id: 'A', title: 'Porch', text: 'Ashley sits on the porch rail.', verdict: 'v' }], suggested: ['A'], reason: 'after the reply' } }));
-    await run('normal');
-    await new Promise((r) => setTimeout(r, 60));   // the paths call runs in the background, after the reply
-    const mine = chat[chat.length - 1].extra.requiem_orch;
-    assert.equal(calls.length, n + 2, 'one call for the briefing, one for the paths');
-    assert.ok(calls[n].messages[1].content.includes('The paths are made in a separate call after the reply'));
-    assert.equal(calls[n].id, 'p1'); assert.equal(calls[n + 1].id, 'p2', 'the paths call uses its own profile');
-    assert.ok(calls[n + 1].messages[1].content.includes('TASK: PATHS') && calls[n + 1].messages[1].content.includes('reply ' + (chat.length - 1)), 'the paths call reads the reply');
-    await new Promise((r) => setTimeout(r, 30));
-    assert.deepEqual(mine.state.plot.paths.map((p) => p.title), ['Porch'], 'the paths come from the second call, not from the briefing call');
-    assert.equal(chat[chat.length - 2].extra.requiem_orch.state.plot.paths[0].title, 'Porch', 'both copies of the snapshot carry them');
-    assert.ok(mine.pathsCall && mine.pathsCall.profile === 'DeepSeek Flash');
-    assert.match(document.getElementById('rqo_status').textContent, /^Paths ready/);
-    // manual: no second call until asked
+    nextAnswer = (k) => (k === n + 1 ? answer({}) : after('Ashley took his hand on the porch.', 'Ashley holds his hand'));
+    await run('normal'); await wait();
+    const snapOf = (i) => chat[i].extra.requiem_orch;
+    const r = chat.length - 1;
+    assert.equal(calls.length, n + 2, 'one call for the briefing, one after the reply');
+    assert.ok(calls[n].messages[1].content.includes('The paths are made in a separate call after the reply') && calls[n].messages[1].content.includes('That later call also records'));
+    assert.equal(calls[n].id, 'p1'); assert.equal(calls[n + 1].id, 'p2', 'the second call uses its own profile');
+    assert.ok(calls[n + 1].messages[1].content.includes('TASK: AFTER THE REPLY') && calls[n + 1].messages[1].content.includes('reply ' + r), 'the second call reads the reply');
+    assert.deepEqual(snapOf(r).state.plot.paths.map((p) => p.title), ['Porch'], 'the paths come from the second call');
+    assert.equal(snapOf(r).state.scene.physics, 'Ashley holds his hand', 'positions come from the reply');
+    assert.ok(snapOf(r).state.facts.some((f) => f.text === 'Ashley took his hand on the porch.'));
+    assert.ok(!snapOf(r).state.vetoes.some((v) => v.text === 'never a veto from here') && !snapOf(r).state.tried.some((t) => t.approach === 'x'), 'the second call adds no veto and no tried entry');
+    assert.equal(snapOf(r - 1).state.scene.physics, 'Ashley holds his hand', 'both copies of the snapshot carry it');
+    assert.ok(snapOf(r).after && snapOf(r).pathsCall.profile === 'DeepSeek Flash');
+    assert.match(document.getElementById('rqo_status').textContent, /^State and paths ready/);
+    // a swipe replaces the reply: what was read from the old one is gone, the new one is read from the same starting point
+    const m0 = calls.length;
+    nextAnswer = () => after('Ashley kissed his cheek on the porch.', 'Ashley leans on him');
+    await run('swipe'); await wait();
+    assert.equal(calls.length, m0 + 1, 'a swipe reuses the briefing and runs only the second call');
+    assert.ok(snapOf(r).state.facts.some((f) => f.text === 'Ashley kissed his cheek on the porch.') && !snapOf(r).state.facts.some((f) => f.text === 'Ashley took his hand on the porch.'), 'facts of the replaced reply do not stay');
+    // next turn: the main call is told the last reply is already recorded
+    const m1 = calls.length;
+    chat.push({ name: 'Alec', is_user: true, mes: 'I squeeze her hand.' });
+    nextAnswer = (k) => (k === m1 + 1 ? answer({}) : after('Ashley laughed.', 'side by side'));
+    await run('normal'); await wait();
+    assert.ok(calls[m1].messages[1].content.includes('already in <state>, recorded after it was written'));
+    // an OOC that rejects that reply: what the second call read from it never becomes fact
+    const m2 = calls.length;
+    chat.push({ name: 'Alec', is_user: true, mes: '((she would not laugh here, redo))' });
+    nextAnswer = (k) => (k === m2 + 1 ? answer({ evaluation: { last_reply: 'rejected', reason: 'no laugh' } }) : after('Ashley nodded.', 'side by side'));
+    await run('normal'); await wait();
+    assert.ok(!snapOf(chat.length - 1).state.facts.some((f) => f.text === 'Ashley laughed.'), 'a rejected reply leaves no fact behind');
+    // manual: no second call until asked, and the main call records as in 1.0
     S.pathsMode = 'manual';
     const m = calls.length;
     chat.push({ name: 'Alec', is_user: true, mes: 'I sit next to her.' });
     nextAnswer = () => answer({});
-    await run('normal');
-    await new Promise((r) => setTimeout(r, 30));
+    await run('normal'); await wait();
     assert.equal(calls.length, m + 1);
-    assert.equal(chat[chat.length - 1].extra.requiem_orch.state.plot.paths.length, 0);
-    console.log('paths-after-reply tests ok');
+    assert.equal(snapOf(chat.length - 1).state.plot.paths.length, 0);
+    assert.ok(!calls[m].messages[1].content.includes('That later call also records'));
+    console.log('second-call tests ok');
 }
