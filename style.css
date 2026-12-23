@@ -1,6 +1,12 @@
 /* Requiem Orchestrator */
 #rqo_button { display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.8; }
 #rqo_button:hover, #rqo_button:focus-visible { opacity: 1; }
+#rqo_button[data-kind="busy"] { color: #f3bd77; opacity: 1; animation: rqo-spin 1.6s linear infinite; }
+#rqo_button[data-kind="ok"] { color: #7fd1a6; opacity: 1; }
+#rqo_button[data-kind="warn"] { color: #f3bd77; opacity: 1; }
+#rqo_button[data-kind="error"] { color: #f0a5a5; opacity: 1; }
+@keyframes rqo-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #rqo_button[data-kind="busy"] { animation: none; } }
 
 #rqo_panel {
     position: fixed; inset: 0; width: 100vw; height: 100dvh;   /* always the whole screen: the side column was too narrow to read */

@@ -529,6 +529,9 @@ function setStatus(kind, text) {
     lastStatus = { kind, text };
     const b = document.getElementById('rqo_status');
     if (b) { b.textContent = text; b.dataset.kind = kind; }
+    // the compass next to the send button shows the same status, so it can be read with the panel closed
+    const icon = document.getElementById('rqo_button');
+    if (icon) { icon.dataset.kind = kind; icon.title = 'Requiem Orchestrator: ' + text; }
 }
 
 // ---------------------------------------------------------------- live view of the orchestrator call
@@ -896,7 +899,7 @@ function addSendButton() {
     if (document.getElementById('rqo_button')) return;
     const host = document.getElementById('rightSendForm');
     if (!host) return;
-    host.prepend(el('div', { id: 'rqo_button', class: 'fa-solid fa-compass interactable', title: 'Requiem Orchestrator', tabindex: '0', role: 'button', 'aria-label': 'Open the Orchestrator panel', onclick: togglePanel, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePanel(); } } }));
+    host.prepend(el('div', { id: 'rqo_button', 'data-kind': lastStatus.kind, class: 'fa-solid fa-compass interactable', title: 'Requiem Orchestrator', tabindex: '0', role: 'button', 'aria-label': 'Open the Orchestrator panel', onclick: togglePanel, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePanel(); } } }));
 }
 
 function addWandItems() {
