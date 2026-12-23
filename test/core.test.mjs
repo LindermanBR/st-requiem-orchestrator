@@ -211,3 +211,16 @@ console.log('core tests ok; system prompt chars:', sys.length);
     assert.ok(C.COLORS.f.includes(st.colors.Ashley) && !('Alec' in st.colors), 'the cast of the answer gets its colours, the player none');
     console.log('ok cast -> colours');
 }
+
+{
+    // the player sets the story date by hand: it reaches the dateless snapshots and the clock then advances
+    const a = C.emptyState(); const b = C.emptyState();
+    const chat = [{ extra: { [C.SNAP_KEY]: { state: a } } }, { extra: { [C.SNAP_KEY]: { state: b } } }];
+    assert.equal(C.setStoryDate(chat, b, 'tomorrow'), false, 'free text is not a date');
+    assert.equal(C.setStoryDate(chat, b, '2024-11-03 07:47'), true);
+    assert.equal(a.time, '2024-11-03T07:47'); assert.equal(b.startDate, '2024-11-03T07:47');
+    assert.ok(C.timeLabel(b).startsWith('Sun, 03 Nov 2024, 7:47 AM'), C.timeLabel(b));
+    const next = C.applyOutput(b, { time: { advance_minutes: 5 }, changes: [] }, 2).state;
+    assert.equal(next.time, '2024-11-03T07:52');
+    console.log('ok story date set by hand');
+}

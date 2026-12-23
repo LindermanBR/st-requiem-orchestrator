@@ -70,6 +70,22 @@ export function dateLabel(state) {
     return `${DAYS[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, '0')} ${MONTHS[d.getUTCMonth()]}`;
 }
 
+/** The player set the story date by hand in the panel ("YYYY-MM-DD HH:MM"). It goes into the current state and into every
+ *  earlier snapshot that had no date, so redoing a turn does not lose it. Returns false when the text is not a date. */
+export function setStoryDate(chat, state, text) {
+    const d = parseTime(text);
+    if (!d) return false;
+    const iso = fmtIso(d);
+    for (const m of chat || []) {
+        const st = m?.extra?.[SNAP_KEY]?.state;
+        if (st && !st.time) { st.time = iso; st.startDate = iso; }
+    }
+    const start = parseTime(state.startDate);
+    state.time = iso;
+    if (!start || start > d) state.startDate = iso;
+    return true;
+}
+
 function applyTime(state, t, log) {
     if (!t || typeof t !== 'object') return;
     if (t.set) {
@@ -249,7 +265,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '0.8.13';
+export const VERSION = '0.8.14';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],

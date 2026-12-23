@@ -3,7 +3,7 @@
 // The storyteller (your normal chat model and preset) only writes the prose.
 
 import {
-    SNAP_KEY, VOID_KEY, VOID_REASON_KEY, removeRule, setRuleOff, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
+    SNAP_KEY, VOID_KEY, VOID_REASON_KEY, removeRule, setRuleOff, setStoryDate, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
     timeLabel, DEFAULT_SYSTEM, palette, syncColors, VERSION,
 } from './core.js';
@@ -247,7 +247,8 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
                 profile: prof?.name || '', model: prof?.model || '', preset: settings().presetName || '', ext: VERSION,
                 in: tk(live.system) + tk(live.payload), reasoning: tk(live.reasoning) + live.attempts.reduce((n, a) => n + tk(a.reasoning), 0) };
         }
-        setStatus('ok', live ? `Briefing ok | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : 'Briefing ok');
+        const head = snap.state?.time ? 'Briefing ok' : 'Story date not set';
+        setStatus(snap.state?.time ? 'ok' : 'warn', live ? `${head} | ${Math.round((live.end - live.start) / 1000)}s | ${outTokens(live).toLocaleString('en-US')}t` : head);
         return snap;
     } catch (err) {
         liveStop(userAborted ? 'Cancelled by you.' : (err?.message || String(err)));
@@ -696,7 +697,14 @@ function tabEstado(st) {
     const names = (t) => t.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
     return [
         el('div', { class: 'rqo-grid2' }, [
-            card([label('Story date'), el('b', { text: timeLabel(st) || 'not set' }), el('div', { class: 'rqo-muted', text: 'computed by the code' })]),
+            card([label('Story date'), el('b', { text: timeLabel(st) || 'not set' }),
+                el('div', { class: 'rqo-muted', text: st.time ? 'the code advances it every turn' : 'no date yet: briefings go out without one' }),
+                btn('Set the date', async () => {
+                    const t = await ask('Story date and hour, as YYYY-MM-DD HH:MM (24h). The weekday is computed.', (st.time || '').replace('T', ' '));
+                    if (t === null) return;
+                    if (!/^\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}/.test(t)) { notify('warning', 'Not a date. Use YYYY-MM-DD HH:MM, for example 2024-11-03 07:47'); return; }
+                    mutate((s) => setStoryDate(ctx().chat, s, t));
+                }, 'rqo-small')]),
             card([label('Scene'),
                 line('', st.scene.location, 'Place of the scene', (s, t) => { s.scene.location = t; }),
                 line('Present:', st.scene.present.join(', '), 'Who is present (names separated by commas)', (s, t) => { s.scene.present = names(t); }),

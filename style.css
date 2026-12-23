@@ -19,6 +19,7 @@
 .rqo-status { font-size: 0.8em; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: rgba(127, 127, 127, 0.2); white-space: nowrap; }
 .rqo-status[data-kind="ok"] { background: rgba(80, 180, 120, 0.2); color: #7fd1a6; }
 .rqo-status[data-kind="error"] { background: rgba(220, 90, 90, 0.2); color: #f0a5a5; }
+.rqo-status[data-kind="warn"] { background: rgba(232, 162, 74, 0.2); color: #f3bd77; }
 .rqo-status[data-kind="busy"] { background: rgba(232, 162, 74, 0.2); color: #f3bd77; }
 .rqo-x { width: 44px; height: 44px; background: transparent; border: 0; color: inherit; font-size: 1.5em; cursor: pointer; }
 .rqo-tabs { display: flex; flex-wrap: wrap; padding: 0 8px; border-bottom: 1px solid var(--SmartThemeBorderColor, #444); }
