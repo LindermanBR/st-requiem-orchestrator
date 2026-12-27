@@ -235,3 +235,13 @@ console.log('core tests ok; system prompt chars:', sys.length);
   assert.equal(first(C.buildTranscript(chat, 46, 30)), 17);   // no step: exactly 30
   const n = C.buildTranscript(chat, 46, 30, -1, 10).split('\n\n').length; assert.ok(n >= 30 && n < 40);
 }
+
+// a title left empty by the model never swallows the lines the code adds after the briefing
+{
+  assert.equal(C.dropEmptyTitles('STORY\nx\n\nCONTINUITY\nShe is dressed.\n\nALREADY TRIED'), 'STORY\nx\n\nCONTINUITY\nShe is dressed.');
+  assert.equal(C.dropEmptyTitles('DO NOT\n\nNPCS\nA: b'), 'NPCS\nA: b');
+  assert.equal(C.dropEmptyTitles('PLAYER TURN\nAlec sits.\nOK then'), 'PLAYER TURN\nAlec sits.\nOK then');
+  const st = C.emptyState(); st.colors = { Cassie: '#AD94FF' };
+  const b = C.buildBriefing(st, { mode: 'scene', briefing: 'DIRECTION\nShe answers.\n\nALREADY TRIED' });
+  assert.ok(!b.includes('ALREADY TRIED') && b.includes('DIALOGUE COLORS'));
+}

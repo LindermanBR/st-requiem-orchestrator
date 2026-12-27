@@ -265,7 +265,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '1.2.3';
+export const VERSION = '1.2.4';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -634,6 +634,22 @@ export function presetSystemText(preset) {
 
 // ---------- briefing for the storyteller (the code adds what must never be lost) ----------
 
+// A title the model left with nothing under it (a line in capitals followed by another title or by the end) is dropped:
+// left in, the lines the code adds after the briefing would read as belonging to it.
+export function dropEmptyTitles(text) {
+    const isTitle = (l) => /^[A-Z][A-Z0-9 /'&().:-]{2,59}$/.test(l.trim()) && !/[a-z]/.test(l);
+    const src = String(text || '').split('\n'), out = [];
+    for (let i = 0; i < src.length; i++) {
+        if (isTitle(src[i])) {
+            let j = i + 1;
+            while (j < src.length && !src[j].trim()) j++;
+            if (j >= src.length || isTitle(src[j])) continue;
+        }
+        out.push(src[i]);
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function buildBriefing(state, out) {
     if (out.mode === 'ooc_reply') {
         return '<briefing>\nMODE: OOC REPLY. Write no scene. Reply with exactly this, as plain out-of-character text:\n' + str(out.ooc_reply, 3000) + '\n</briefing>';
@@ -644,7 +660,7 @@ export function buildBriefing(state, out) {
     if (state.scene.present.length) lines.push('PRESENT: ' + state.scene.present.join(', '));
     if (state.scene.physics) lines.push('POSITIONS: ' + state.scene.physics);
     lines.push('');
-    lines.push(str(out.briefing, 8000));
+    lines.push(dropEmptyTitles(str(out.briefing, 8000)));
     const said = state.facts.filter((f) => f.kind === 'stance');
     if (said.length) {
         lines.push(''); lines.push('ALREADY SAID OUT LOUD BY THE PLAYER CHARACTER (the NPCs heard it and remember it; no NPC speaks or acts as if it had not been said)');
