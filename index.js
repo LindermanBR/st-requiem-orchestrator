@@ -484,7 +484,11 @@ async function replan({ auto = false } = {}) {
         } else {
             cur.snap.state.plot = applyOutput(cur.snap.state, { plot }, cur.snap.turn).state.plot;
         }
-        delete c.chatMetadata[CHOICES_KEY];
+        // the paths are new, so picks made on the old letters are void. A custom path names no letter: one the player typed while
+        // this call was still running stays (it used to be wiped here, and the player's own path never reached the next turn).
+        const kept = c.chatMetadata[CHOICES_KEY];
+        if (kept?.custom && kept.snapId === cur.snap.id) c.chatMetadata[CHOICES_KEY] = { snapId: cur.snap.id, sel: [], neg: {}, never: {}, custom: kept.custom };
+        else delete c.chatMetadata[CHOICES_KEY];
         liveStop('');
         if (live) {
             const prof = profiles().find((x) => x.id === profileId);

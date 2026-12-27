@@ -269,7 +269,10 @@ assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \|
     // a swipe replaces the reply: what was read from the old one is gone, the new one is read from the same starting point
     const m0 = calls.length;
     nextAnswer = () => after('Ashley kissed his cheek on the porch.', 'Ashley leans on him');
+    // a custom path typed while the second call is still running survives it; picks on the old letters do not
+    C.chatMetadata.requiem_orch_choices = { snapId: snapOf(r).id, sel: ['A'], neg: {}, never: {}, custom: 'A storm breaks near six' };
     await run('swipe'); await wait();
+    assert.deepEqual(C.chatMetadata.requiem_orch_choices.sel, []); assert.equal(C.chatMetadata.requiem_orch_choices.custom, 'A storm breaks near six');
     assert.equal(calls.length, m0 + 1, 'a swipe reuses the briefing and runs only the second call');
     assert.ok(snapOf(r).state.facts.some((f) => f.text === 'Ashley kissed his cheek on the porch.') && !snapOf(r).state.facts.some((f) => f.text === 'Ashley took his hand on the porch.'), 'facts of the replaced reply do not stay');
     // next turn: the main call is told the last reply is already recorded
@@ -278,6 +281,7 @@ assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \|
     nextAnswer = (k) => (k === m1 + 1 ? answer({}) : after('Ashley laughed.', 'side by side'));
     await run('normal'); await wait();
     assert.ok(calls[m1].messages[1].content.includes('already in <state>, recorded after it was written'));
+    assert.ok(calls[m1].messages[1].content.includes('CUSTOM PATH written by the player: A storm breaks near six'), 'the custom path reaches the next turn');
     // an OOC that rejects that reply: what the second call read from it never becomes fact
     const m2 = calls.length;
     chat.push({ name: 'Alec', is_user: true, mes: '((she would not laugh here, redo))' });
