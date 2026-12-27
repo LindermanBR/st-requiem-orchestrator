@@ -189,7 +189,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
     const prev = findSnapshot(chat, u >= 0 ? u : chat.length);
     let choices = prev ? readChoices(prev.snap.id) : null;
     const base = prev ? prev.snap.state : emptyState();
-    const transcript = buildTranscript(chat, upto, Number(settings().historyMessages) || 30, prev ? -1 : prevReplyIndex(chat, upto + 1));
+    const transcript = buildTranscript(chat, upto, Number(settings().historyMessages) || 30, prev ? -1 : prevReplyIndex(chat, upto + 1), 10);
     setStatus('busy', 'Reading the lorebook…');
     const lorebook = await lorebookText(chat, upto, contextSize);
     // An OOC note may reject the last reply. Then the state on file describes a reply that never happened,
@@ -471,7 +471,7 @@ async function replan({ auto = false } = {}) {
     try {
         if (full && !cur.snap.base) cur.snap.base = clone(cur.snap.state);
         const from = full ? cur.snap.base : cur.snap.state;
-        const transcript = buildTranscript(c.chat, c.chat.length - 1, Number(s.pathsMessages) || 8);
+        const transcript = buildTranscript(c.chat, c.chat.length - 1, Number(s.pathsMessages) || 8, -1, 4);
         const lorebook = await lorebookText(c.chat, c.chat.length - 1, 0);
         const payload = buildUserPayload({ lorebook, card: cardData(), state: from, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: full ? 'after' : 'replan' });
         liveStart(payload, full ? 'After the reply' : 'Paths', { quiet: auto, profileId, busy: full ? 'Reading the reply…' : 'Making the paths…' });

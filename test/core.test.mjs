@@ -111,7 +111,7 @@ assert.ok(sys.includes('<orchestrator>') && sys.includes('<output_format>') && s
   s2 = C.applyOutput(s2, { changes: [{ op: 'said_again', id }, { op: 'said_again', id }] }, 5).state;
   assert.equal(s2.facts[0].times, 2);
   const p2 = C.buildUserPayload({ card: { charName: 'Ashley', userName: 'Alec', description: 'd' }, state: s2, isFirst: false, transcript: 't', lastReplyIndex: 0, userIndex: 1, mode: 'scene' });
-  assert.ok(p2.includes('<said_by_player_character>') && p2.includes('(said 2 times)') && p2.indexOf('<said_by_player_character>') < p2.indexOf('<transcript>'));
+  assert.ok(p2.includes('<said_by_player_character>') && p2.includes('(said 2 times)') && p2.indexOf('<transcript>') < p2.indexOf('<state') && p2.indexOf('<state') < p2.indexOf('<said_by_player_character>'));
   assert.ok(C.buildBriefing(s2, { mode: 'scene', briefing: 'x' }).includes('ALREADY SAID OUT LOUD BY THE PLAYER CHARACTER'));
 }
 console.log('core tests ok; system prompt chars:', sys.length);
@@ -223,4 +223,15 @@ console.log('core tests ok; system prompt chars:', sys.length);
     const next = C.applyOutput(b, { time: { advance_minutes: 5 }, changes: [] }, 2).state;
     assert.equal(next.time, '2024-11-03T07:52');
     console.log('ok story date set by hand');
+}
+
+// the transcript window moves in steps, so the start of the prompt stays put for several turns (prompt cache)
+{
+  const chat = Array.from({ length: 47 }, (_, i) => ({ mes: 'm' + i, is_user: i % 2 === 1, name: i % 2 ? 'Alec' : 'Ashley' }));
+  const first = (t) => Number(t.match(/^\[#(\d+)\]/)[1]);
+  const a = first(C.buildTranscript(chat, 40, 30, -1, 10)), b = first(C.buildTranscript(chat, 42, 30, -1, 10)), c2 = first(C.buildTranscript(chat, 46, 30, -1, 10));
+  assert.equal(a, b); assert.equal(b, c2);
+  assert.ok(first(C.buildTranscript(chat, 20, 30, -1, 10)) === 0);
+  assert.equal(first(C.buildTranscript(chat, 46, 30)), 17);   // no step: exactly 30
+  const n = C.buildTranscript(chat, 46, 30, -1, 10).split('\n\n').length; assert.ok(n >= 30 && n < 40);
 }

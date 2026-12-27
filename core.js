@@ -265,7 +265,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '1.2.1';
+export const VERSION = '1.2.2';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -504,9 +504,17 @@ export function lastSceneUser(chat, before) {
     return -1;
 }
 
-export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1) {
+// step > 0: the window starts on a multiple of `step` messages, so it holds count to count+step-1 of them and its first line
+// stays the same for `step` messages in a row. A prompt whose beginning does not move every turn is one a provider can cache.
+export function buildTranscript(chat, uptoIndex, count, keepPlotOf = -1, step = 0) {
     const rows = [];
-    for (let i = uptoIndex; i >= 0 && rows.length < count; i--) {
+    let take = count;
+    if (step > 0) {
+        let n = 0;
+        for (let i = uptoIndex; i >= 0; i--) if (chat[i] && !chat[i].is_system) n++;
+        if (n > count) take = n - Math.floor((n - count) / step) * step;
+    }
+    for (let i = uptoIndex; i >= 0 && rows.length < take; i--) {
         const m = chat[i];
         if (!m || m.is_system) continue;
         const body = i === keepPlotOf ? String(m.mes ?? '') : stripPlot(m.mes);
@@ -542,6 +550,9 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     const parts = [];
     parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario].filter(Boolean).join('\n\n') + '\n</card>');
     parts.push('<persona>\nPlayer character: ' + (card.userName || '') + '\n' + (card.persona || '(no persona text)') + '\n</persona>');
+    // order matters for the provider's prompt cache: what repeats from turn to turn comes first (card, persona, transcript),
+    // what changes every turn comes after it (lorebook entries, state, the player's decisions, the task)
+    parts.push('<transcript>\n' + transcript + '\n</transcript>');
     if (lorebook) parts.push('<lorebook>\nWorld and character entries active for this scene. Same authority as the card.\n' + String(lorebook).slice(0, 24000) + '\n</lorebook>');
     parts.push('<state' + (isFirst ? ' first_turn="true"' : '') + '>\n' + JSON.stringify(stateForModel(state), null, 1) + '\n</state>');
     if (choices && (choices.sel?.length || Object.keys(choices.neg || {}).length || choices.custom)) {
@@ -583,7 +594,6 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         parts.push('<said_by_player_character>\nWhat ' + (card.userName || 'the player character') + ' has already said OUT LOUD about what they want, refuse or mean. Every NPC who was there heard it and remembers it. A point marked "said N times" was repeated because a reply did not answer it.\n'
             + stances.map((f) => `${f.id}: ${f.text}` + (f.times > 1 ? ` (said ${f.times} times)` : '')).join('\n') + '\n</said_by_player_character>');
     }
-    parts.push('<transcript>\n' + transcript + '\n</transcript>');
     if (anchor) {
         const a = anchor;
         const lines = [`Read this only if the out-of-character note in [#${userIndex}] rejects reply [#${lastReplyIndex}]. Otherwise ignore it.`,
