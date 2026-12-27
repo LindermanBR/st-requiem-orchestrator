@@ -265,7 +265,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '1.2.5';
+export const VERSION = '1.2.6';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -618,7 +618,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     } else if (mode === 'replan') {
         parts.push('TASK: PATHS. The newest reply in the transcript is already written and nothing happened after it. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}}: the paths for the next beat, each one starting from where that reply left the scene' + (state.plot?.paths?.length ? ', different from the ones in <state>' : '') + ', as the Paths step and the state rules of your instructions define them. Inside JSON strings never use the double quote character.');
     } else {
-        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + (pathsLater ? 'The paths are made in a separate call after the reply: leave plot.next_paths, plot.suggested and plot.reason out. ' : '')
+        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + (!state?.time ? 'The story has no date yet: "time" must be {"set":"YYYY-MM-DDTHH:MM"} with the date and hour the chat shows, never advance_minutes. ' : '') + (pathsLater ? 'The paths are made in a separate call after the reply: leave plot.next_paths, plot.suggested and plot.reason out. ' : '')
             + (afterCall ? 'That later call also records what this reply establishes once it is written: changes carry nothing the reply is yet to make happen. ' + (afterDone ? 'What the last reply established is already in <state>, recorded after it was written: do not record it again. ' : 'The last reply was NOT recorded yet: record what it established now, as usual. ') : '') + REASONING_FREE);
     }
     return parts.join('\n\n');

@@ -245,3 +245,12 @@ console.log('core tests ok; system prompt chars:', sys.length);
   const b = C.buildBriefing(st, { mode: 'scene', briefing: 'DIRECTION\nShe answers.\n\nALREADY TRIED' });
   assert.ok(!b.includes('ALREADY TRIED') && b.includes('DIALOGUE COLORS'));
 }
+
+// a chat with no date yet: the task asks for time.set, and stops asking once the date exists
+{
+  const base = { card: { charName: 'A', userName: 'B' }, transcript: 'x', lastReplyIndex: 0, userIndex: 1 };
+  const s0 = C.emptyState();
+  assert.ok(C.buildUserPayload({ ...base, state: s0, isFirst: true }).includes('The story has no date yet'));
+  const s1 = C.emptyState(); s1.time = '2026-09-26T20:30';
+  assert.ok(!C.buildUserPayload({ ...base, state: s1 }).includes('The story has no date yet'));
+}
