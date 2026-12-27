@@ -21,7 +21,7 @@ const C = {
   saveSettingsDebounced() {}, saveMetadata() {}, saveChat: async () => {}, uuidv4: () => 'id' + Math.random(),
   substituteParams: (t) => t.replaceAll('{{user}}', 'Alec').replaceAll('{{char}}', 'Ashley'),
   getCharacterCardFields: () => ({ description: 'Ashley, cheerleader.', personality: '', scenario: 'College.', persona: 'Alec, nerd.' }),
-  getPresetManager: () => ({ getCompletionPresetByName: (n) => (n === 'Requiem Orchestrator' ? preset : undefined), getAllPresets: () => ['Requiem Orchestrator', 'Requiem Storyteller'] }),
+  getPresetManager: () => ({ getSelectedPresetName: () => 'Requiem Storyteller', getCompletionPresetByName: (n) => (n === 'Requiem Orchestrator' ? preset : undefined), getAllPresets: () => ['Requiem Orchestrator', 'Requiem Storyteller'] }),
   ConnectionManagerRequestService: { sendRequest: async (id, messages, max, opts) => { if (opts.stream && failStream) throw new Error('no stream'); calls.push({ id, messages, max, stream: opts.stream }); const a = nextAnswer(calls.length); if (a instanceof Error) throw a; if (!opts.stream) return { content: a, reasoning: 'thought' }; return async function* () { yield { text: '', state: { reasoning: 'thinking' } }; liveSeen.push(document.getElementById('rqo_live_reasoning')?.textContent); yield { text: a, state: { reasoning: 'thinking done' } }; }; } },
   setExtensionPrompt: (k, v, pos, depth) => { injected.value = v; injected.pos = pos; injected.depth = depth; },
   eventSource: { on: (e, f) => { (handlers[e] ||= []).push(f); } },
@@ -238,6 +238,7 @@ const full = await dl.text();
 for (const k of ['TURN 1', '--- PLAYER MESSAGE ---', '--- REASONING ---', '--- ANSWER (JSON) ---', '--- FINAL BRIEFING ---', '--- STORYTELLER REPLY', 'STATE AFTER THE LAST TURN', 'I pull her closer.', ' · VOID']) assert.ok(full.includes(k), 'full log has ' + k);
 assert.match(full, /TURN \d+ · player message #9 · \d+s · [\d.]+t/);
 assert.ok(full.includes('ORCHESTRATOR: ') && full.includes('STORYTELLER: ') && full.includes('reasoning ~'), 'full log names the models and the tokens of each turn');
+assert.ok(full.includes('· preset Requiem Storyteller'), 'full log names the preset that wrote the reply');
 assert.ok(full.includes('INVALIDATED (3)') && full.includes('1. reason: she fetched a coat'), 'full log lists the invalidated attempts');
 
 console.log('extension tests ok;', calls.length, 'orchestrator calls');

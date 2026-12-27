@@ -347,6 +347,8 @@ function onMessageReceived(messageId) {
     if (!m || m.is_user) return;
     m.extra = m.extra || {};
     m.extra[SNAP_KEY] = clone(pendingSnap);
+    // for the log only: which preset wrote this reply
+    try { m.extra.requiem_orch_story_preset = String(c.getPresetManager('openai')?.getSelectedPresetName?.() || ''); } catch { /* preset manager not ready */ }
     c.saveChat?.();
     renderPanel();
     // second call: now that the reply exists, the paths for the next beat are made from it, in the background
@@ -638,7 +640,7 @@ function chatLogText() {
         const rm = r >= 0 ? chat[r] : null;
         const secs = (a, b) => { const d = (new Date(b) - new Date(a)) / 1000; return Number.isFinite(d) && d >= 0 ? Math.round(d) + 's' : '?'; };
         const orchLine = st ? `ORCHESTRATOR: ${st.profile || '(profile not saved)'}${st.model ? ' (' + st.model + ')' : ''}${st.preset ? ' · preset ' + st.preset : ''}${st.ext ? ' · extension ' + st.ext : ''} · ${st.secs}s · input ~${st.in ?? '?'}t · reasoning ~${st.reasoning ?? '?'}t · answer ~${st.in != null ? st.out - (st.reasoning || 0) : '?'}t · output total ~${st.out}t · ${st.attempts} call${st.attempts > 1 ? 's' : ''} (tokens estimated from text length)` : 'ORCHESTRATOR: (no stats saved)';
-        const storyLine = rm ? `STORYTELLER: ${rm.extra?.model || '(model not saved)'}${rm.extra?.api ? ' via ' + rm.extra.api : ''} · whole turn ${secs(rm.gen_started, rm.gen_finished)} (orchestrator included) · reply ${rm.extra?.token_count ?? '?'}t` : 'STORYTELLER: (no reply in the chat)';
+        const storyLine = rm ? `STORYTELLER: ${rm.extra?.model || '(model not saved)'}${rm.extra?.api ? ' via ' + rm.extra.api : ''}${rm.extra?.requiem_orch_story_preset ? ' · preset ' + rm.extra.requiem_orch_story_preset : ''} · whole turn ${secs(rm.gen_started, rm.gen_finished)} (orchestrator included) · reply ${rm.extra?.token_count ?? '?'}t` : 'STORYTELLER: (no reply in the chat)';
         out.push('', '', `################ TURN ${turns} · player message #${i}` + (m.extra?.[VOID_KEY] ? ' · VOID' : '') + (st ? ` · ${st.secs}s · ${st.out}t` + (st.attempts > 1 ? ` · ${st.attempts} calls` : '') : '') + ` · ${new Date(snap.at).toLocaleString()} ################`,
             orchLine, storyLine,
             ...(snap.choices && (snap.choices.sel?.length || Object.keys(snap.choices.neg || {}).length || snap.choices.custom) ? ['', '--- PLAYER PATH DECISIONS ---', `chosen: ${(snap.choices.sel || []).join(', ') || '(none)'} | denied: ${Object.entries(snap.choices.neg || {}).map(([k, v]) => k + (v ? ' (' + v + ')' : '')).join(', ') || '(none)'} | custom: ${snap.choices.custom || '(none)'}`] : []),
