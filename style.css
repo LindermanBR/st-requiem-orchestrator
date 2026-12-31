@@ -76,3 +76,6 @@
 .rqo-body > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
 
 .rqo-head, .rqo-tabs, .rqo-body { width: 100%; max-width: 1400px; margin-left: auto; margin-right: auto; box-sizing: border-box; }
+
+/* header bar: one line under the name, drawn by the code on each reply */
+.mes_block > .rqo-header { margin: 4px 0 6px; padding: 2px 0 2px 10px; border-left: 3px solid #f3bd77; font-weight: 700; font-size: 0.95em; line-height: 1.35; opacity: 0.9; overflow-wrap: anywhere; }

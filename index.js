@@ -5,14 +5,14 @@
 import {
     SNAP_KEY, VOID_KEY, VOID_REASON_KEY, removeRule, setRuleOff, setStoryDate, hasOoc, isPureOoc, anchorOf, lastSceneUser, emptyState, clone, hash, applyOutput, applyChoices, findSnapshot, lastUserIndex,
     parseModelJson, buildTranscript, buildUserPayload, withReasoningForm, presetSystemText, buildBriefing, validateOutput,
-    timeLabel, DEFAULT_SYSTEM, palette, syncColors, VERSION,
+    timeLabel, DEFAULT_SYSTEM, palette, syncColors, VERSION, headerText, stripWrittenHeader, applyHeader,
 } from './core.js';
 
 const EXT = 'requiem_orchestrator';
 const INJECT_KEY = 'REQUIEM_ORCH_BRIEFING';
 const CHOICES_KEY = 'requiem_orch_choices';
 const DEFAULTS = { autoOpen: true, stream: true, enabled: true, profileId: '', presetName: 'Requiem Orchestrator', historyMessages: 30, maxTokens: 16000, onFail: 'stop', reuseOnSwipe: true,
-    pathsMode: 'after', pathsProfileId: '', pathsMessages: 8 };   // pathsMode: 'briefing' (one call) | 'after' (second call, after the reply) | 'manual'
+    pathsMode: 'after', pathsProfileId: '', pathsMessages: 8, headerBar: true };   // pathsMode: 'briefing' (one call) | 'after' (second call, after the reply) | 'manual'
 
 const ctx = () => globalThis.SillyTavern.getContext();
 let pendingSnap = null;      // snapshot to attach to the reply being generated
@@ -57,7 +57,7 @@ function cardData() {
     const c = ctx();
     let f = {};
     try { f = c.getCharacterCardFields() ?? {}; } catch { /* no character */ }
-    return { charName: c.name2, userName: c.name1, description: f.description, personality: f.personality, scenario: f.scenario, persona: f.persona };
+    return { charName: c.name2, userName: c.name1, description: f.description, personality: f.personality, scenario: f.scenario, persona: f.persona, postHistory: f.jailbreak };
 }
 
 /** Lorebook entries that the last messages activate, read with a dry run so nothing in the lorebook state changes. */
@@ -211,7 +211,7 @@ async function orchestrate(u, { reject = null, contextSize = 0 } = {}) {
         if (!choices && same && before.choices) choices = clone(before.choices);
         rejects = [...(same && Array.isArray(before.rejects) ? before.rejects : []), { reason: reject.reason || '', text: String(reject.text || '').slice(0, 6000), move: same ? (before.state?.plot?.move || '') : '' }];
     }
-    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: rejects, anchor, mode: 'scene', pathsLater: settings().pathsMode !== 'briefing', afterCall: settings().pathsMode === 'after', afterDone: !!prev?.snap?.after });
+    let payload = buildUserPayload({ lorebook, card: cardData(), state: base, isFirst: !prev, transcript, lastReplyIndex: replyIndex, userIndex: u, choices, rejected: rejects, anchor, mode: 'scene', pathsLater: settings().pathsMode !== 'briefing', afterCall: settings().pathsMode === 'after', afterDone: !!prev?.snap?.after, headerBar: !!settings().headerBar });
     if (u < 0) payload += '\n\nNOTE: the player sent no new message. The NPCs and the world continue from the last reply.';
 
     running = new AbortController(); userAborted = false;
@@ -340,6 +340,36 @@ globalThis.requiemOrchestratorInterceptor = async function (_coreChat, _contextS
     }
 };
 
+// ---------------------------------------------------------------- header bar: one line under the name, drawn by the code
+
+const HEADER_KEY = 'requiem_orch_header';
+
+/** Draws (or removes) the header line of one message. The text was saved on the message when the reply arrived. */
+function drawHeader(messageId) {
+    const m = ctx().chat?.[messageId];
+    const block = document.querySelector(`#chat .mes[mesid="${Number(messageId)}"] .mes_block`);
+    if (!block) return;
+    const text = settings().headerBar && m && !m.is_user ? String(m.extra?.[HEADER_KEY] || '') : '';
+    let bar = block.querySelector(':scope > .rqo-header');
+    if (!text) { bar?.remove(); return; }
+    if (!bar) { bar = el('div', { class: 'rqo-header' }); const name = block.querySelector(':scope > .ch_name'); if (name) name.after(bar); else block.prepend(bar); }
+    bar.textContent = text;
+}
+function drawHeaders() { const chat = ctx().chat || []; for (let i = 0; i < chat.length; i++) if (chat[i]?.extra?.[HEADER_KEY] || document.querySelector(`#chat .mes[mesid="${i}"] .rqo-header`)) drawHeader(i); }
+
+/** The newest reply shows the state as it is now: after the second call, or after the player edits it in the panel. */
+function refreshLastHeader() {
+    const c = ctx(); const chat = c.chat || [];
+    if (!settings().headerBar) return;
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        const snap = m.extra?.[SNAP_KEY];
+        if (snap?.state) { m.extra[HEADER_KEY] = headerText(snap.state); drawHeader(i); }
+        return;
+    }
+}
+
 function onMessageReceived(messageId) {
     if (!pendingSnap) return;
     const c = ctx();
@@ -349,8 +379,15 @@ function onMessageReceived(messageId) {
     m.extra[SNAP_KEY] = clone(pendingSnap);
     // for the log only: which preset wrote this reply
     try { m.extra.requiem_orch_story_preset = String(c.getPresetManager('openai')?.getSelectedPresetName?.() || ''); } catch { /* preset manager not ready */ }
+    if (settings().headerBar) {
+        m.extra[HEADER_KEY] = headerText(pendingSnap.state);
+        // the bar is the header now: a header line the storyteller wrote anyway would show twice
+        const bare = stripWrittenHeader(m.mes);
+        if (bare !== m.mes && bare.trim()) { m.mes = bare; if (Array.isArray(m.swipes) && m.swipes[m.swipe_id ?? 0] != null) m.swipes[m.swipe_id ?? 0] = bare; try { c.updateMessageBlock?.(messageId, m); } catch { /* not rendered yet */ } }
+    }
     c.saveChat?.();
     renderPanel();
+    drawHeader(messageId);
     // second call: now that the reply exists, the paths for the next beat are made from it, in the background
     if (settings().pathsMode === 'after' && messageId === c.chat.length - 1 && !running) cmdReplan({ auto: true });
 }
@@ -375,6 +412,7 @@ async function mutate(fn) {
     // the copy from before the reply was read gets the same edit, so reading the reply again does not undo it
     if (cur.snap.base) { try { fn(cur.snap.base); } catch { /* that line only exists after the reply */ } }
     syncTwins(cur.snap);
+    refreshLastHeader();
     await ctx().saveChat?.();
     renderPanel();
 }
@@ -475,13 +513,13 @@ async function replan({ auto = false } = {}) {
         const from = full ? cur.snap.base : cur.snap.state;
         const transcript = buildTranscript(c.chat, c.chat.length - 1, Number(s.pathsMessages) || 8, -1, 4);
         const lorebook = await lorebookText(c.chat, c.chat.length - 1, 0);
-        const payload = buildUserPayload({ lorebook, card: cardData(), state: from, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: full ? 'after' : 'replan' });
+        const payload = buildUserPayload({ lorebook, card: cardData(), state: from, isFirst: false, transcript, lastReplyIndex: -1, userIndex: -1, choices: null, rejected: null, mode: full ? 'after' : 'replan', headerBar: !!s.headerBar });
         liveStart(payload, full ? 'After the reply' : 'Paths', { quiet: auto, profileId, busy: full ? 'Reading the reply…' : 'Making the paths…' });
         const { out } = await askOrchestrator(payload, 'replan', running.signal, profileId);
         const plot = { next_paths: out.plot.next_paths, suggested: out.plot.suggested, reason: out.plot.reason };
         if (full) {
             const changes = (Array.isArray(out.changes) ? out.changes : []).filter((x) => AFTER_OPS.includes(x?.op));
-            const { state, log } = applyOutput(from, { scene: out.scene, cast: out.cast, changes, plot, player: c.name1 || '', palette: s.colors }, cur.snap.turn, { playerRules: false });
+            const { state, log } = applyOutput(from, { scene: out.scene, cast: out.cast, header: s.headerBar ? out.header : null, changes, plot, player: c.name1 || '', palette: s.colors }, cur.snap.turn, { playerRules: false });
             cur.snap.state = state; cur.snap.after = true; cur.snap.afterLog = log;
         } else {
             cur.snap.state.plot = applyOutput(cur.snap.state, { plot }, cur.snap.turn).state.plot;
@@ -498,6 +536,7 @@ async function replan({ auto = false } = {}) {
             cur.snap.pathsCall = { kind: live.kind, secs: Math.round((live.end - live.start) / 1000), profile: prof?.name || '', model: prof?.model || '', in: tk(live.system) + tk(live.payload), out: outTokens(live), reasoning: String(live.reasoning || '').slice(0, 20000), raw: String(live.text || '').slice(0, 20000) };
         }
         syncTwins(cur.snap);
+        refreshLastHeader();
         await c.saveChat?.(); c.saveMetadata?.();
         const head = full ? 'State and paths ready' : 'Paths ready';
         setStatus('ok', live ? `${head} | ${Math.round((live.end - live.start) / 1000)}s` : head);
@@ -777,6 +816,17 @@ function tabEstado(st) {
                 line('Present:', st.scene.present.join(', '), 'Who is present (names separated by commas)', (s, t) => { s.scene.present = names(t); }),
             ]),
         ]),
+        settings().headerBar ? card([label('Header: weather and custom items'),
+            line('Weather:', st.header?.weather || '', 'Weather and temperature, as the header shows them (for example: 🌙 Clear, 18°C)', (s, t) => { applyHeader(s, null); s.header.weather = t; }),
+            ...(st.header?.items || []).map((it, k) => line(it.label + ':', it.value, 'Value of ' + it.label, (s, t) => { s.header.items[k].value = t; }, (s) => { s.header.items.splice(k, 1); })),
+            btn('Add a custom item', async () => {
+                const t = await ask('Custom header item, as Label: value (for example Mood: Cozy 🍪). The orchestrator keeps its value up to date.', '');
+                if (t === null) return;
+                const k = t.indexOf(':');
+                if (k < 1 || !t.slice(k + 1).trim()) { notify('warning', 'Write it as Label: value'); return; }
+                mutate((s) => applyHeader(s, { items: [{ label: t.slice(0, k), value: t.slice(k + 1) }] }));
+            }, 'rqo-small'),
+            el('div', { class: 'rqo-muted', text: 'Shown under the name on each reply, with the date and the place. The newest reply follows what you change here.' })]) : null,
         card([label('Positions'), line('', st.scene.physics, 'Positions: where each one is and what they hold', (s, t) => { s.scene.physics = t; })]),
         card([label('Goals'),
             line('Story:', st.goals.story, 'Story goal', (s, t) => { s.goals.story = t; }),
@@ -948,6 +998,7 @@ function addSettings() {
         check('rqo_stream', 'stream', 'Show the reasoning live in the panel (streaming)'),
         check('rqo_auto', 'autoOpen', 'Open the panel automatically while the orchestrator thinks'),
         check('rqo_reuse', 'reuseOnSwipe', 'On swipe, reuse the briefing (does not pay for the orchestrator again)'),
+        check('rqo_header', 'headerBar', 'Draw the header (time, date, place, weather, custom items) under the name on each reply. Turn the header module of your storyteller preset off.'),
         el('div', { class: 'rqo-field' }, [
             el('b', { text: 'Dialogue colors' }),
             el('div', { class: 'rqo-muted', text: 'Color 1 goes to the first woman (or man) who speaks in a chat, color 2 to the second, and so on. A character keeps its color for the whole chat; change one already in use in the panel, tab State. Changing a color here also changes it in the open chat from the next reply on, for the character that holds that slot.' }),
@@ -978,7 +1029,9 @@ function init() {
         cancelRun('The chat changed');
         runs.length = 0; live = null; clearInterval(liveTimer); forceRerun = false; skipOnce = false;
         pendingSnap = null; pendingReject = null; inject(''); setStatus('idle', current() ? 'State loaded' : 'No briefing yet'); renderPanel(); syncOpenChatColors(); });
-    for (const name of ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED']) if (ev[name]) c.eventSource.on(ev[name], () => renderPanel());
+    for (const name of ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED']) if (ev[name]) c.eventSource.on(ev[name], () => { renderPanel(); setTimeout(drawHeaders, 0); });
+    for (const name of ['CHARACTER_MESSAGE_RENDERED', 'MESSAGE_UPDATED']) if (ev[name]) c.eventSource.on(ev[name], (id) => drawHeader(id));
+    for (const name of ['CHAT_CHANGED', 'MORE_MESSAGES_LOADED']) if (ev[name]) c.eventSource.on(ev[name], () => setTimeout(drawHeaders, 0));
     if (ev.GENERATION_STOPPED) c.eventSource.on(ev.GENERATION_STOPPED, () => cancelRun('SillyTavern stopped the generation (stop button or Esc)'));
     if (ev.GENERATION_ENDED) c.eventSource.on(ev.GENERATION_ENDED, () => inject(''));
     if (ev.APP_READY) c.eventSource.on(ev.APP_READY, () => { document.getElementById('rqo_settings')?.remove(); addSettings(); addSendButton(); addWandItems(); });

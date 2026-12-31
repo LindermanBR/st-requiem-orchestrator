@@ -254,3 +254,29 @@ console.log('core tests ok; system prompt chars:', sys.length);
   const s1 = C.emptyState(); s1.time = '2026-09-26T20:30';
   assert.ok(!C.buildUserPayload({ ...base, state: s1 }).includes('The story has no date yet'));
 }
+
+// 1.3.0: the header bar. Weather and the card's own items live in the state, the code writes the line
+{
+  let s = C.emptyState(); s.time = '2026-09-26T20:32'; s.scene.location = 'Suite 4B - Coffee Table';
+  s = C.applyOutput(s, { header: { weather: '🌙 Clear, 18°C', items: [{ label: 'Cassie', value: 'Cozy 🍪' }] } }, 1).state;
+  assert.equal(C.headerText(s), '🕰️ 8:32 PM | 🗓️ Sat, 26 Sep 2026 | 📍 Suite 4B - Coffee Table | 🌙 Clear, 18°C | Cassie: Cozy 🍪');
+  // same label: the value changes, nothing is added; nothing sent: nothing changes
+  s = C.applyOutput(s, { header: { items: [{ label: 'cassie', value: 'Flustered 😳' }] } }, 2).state;
+  assert.deepEqual(s.header.items, [{ label: 'Cassie', value: 'Flustered 😳' }]);
+  assert.equal(C.applyOutput(s, {}, 3).state.header.weather, '🌙 Clear, 18°C');
+  const b = C.buildBriefing(s, { mode: 'scene', briefing: 'DIRECTION\nx' });
+  assert.ok(b.includes('WEATHER: 🌙 Clear, 18°C') && b.includes('STATUS (true right now in the scene): Cassie: Flustered 😳'));
+  // a snapshot saved before 1.3.0 has no header: nothing breaks
+  const old = C.emptyState(); delete old.header; old.time = '2026-09-26T20:32';
+  assert.equal(C.headerText(old), '🕰️ 8:32 PM | 🗓️ Sat, 26 Sep 2026');
+  assert.ok(C.applyOutput(old, { header: { weather: 'Rain' } }, 1).state.header.weather === 'Rain');
+  // a header line the storyteller wrote anyway is taken off; ordinary text is not touched
+  assert.equal(C.stripWrittenHeader('### [ 🕰️ 8:32 PM | 🗓️ Sat | 📍 X ]\n\nCassie grins.'), 'Cassie grins.');
+  assert.equal(C.stripWrittenHeader('Cassie grins. [a | b]\nmore'), 'Cassie grins. [a | b]\nmore');
+  // the task mentions the header only when the bar is on
+  const base = { card: { charName: 'A', userName: 'B', postHistory: '{{original}} Add "Udder: state" as the last item.' }, transcript: 'x', lastReplyIndex: 0, userIndex: 1, state: s };
+  assert.ok(C.buildUserPayload({ ...base, headerBar: true }).includes('"header":{"weather"'));
+  assert.ok(!C.buildUserPayload({ ...base }).includes('"header":{"weather"'));
+  assert.ok(C.buildUserPayload({ ...base }).includes("Card's own instructions to the narrator: Add \"Udder: state\""));
+  assert.ok(C.buildUserPayload({ ...base, mode: 'after', headerBar: true }).includes('"header":{"weather"'));
+}

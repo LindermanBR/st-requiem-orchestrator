@@ -32,6 +32,7 @@ The extension holds no roleplay rules. How a move is decided belongs to the orch
 - A reply rejected with an `((OOC))` note is voided together with the note: the storyteller no longer receives them and the scene goes back to the last accepted reply.
 - Directives and vetoes are only added on a turn where the player gave one: an `((OOC))` note, an invalidated reply or a path decision.
 - Dialogue colors are handed out by the extension, one per character for the whole chat. The lists are in the settings.
+- Header bar (1.3.0, on by default): the extension draws time, date, place, weather and the card's own items (a mood, a meter) under the name on each reply. The orchestrator keeps weather and items in the state; the storyteller writes no header. Turn the header module of your storyteller preset off, or turn the bar off in the settings.
 
 ## The answer the orchestrator preset must return
 

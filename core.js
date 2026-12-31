@@ -12,6 +12,7 @@ export function emptyState() {
     return {
         time: null, startDate: null,
         scene: { location: '', present: [], physics: '' },
+        header: { weather: '', items: [] },   // what the header bar shows besides date and place: weather, and the card's own items (a mood, a meter)
         goals: { story: '', stage: '', next: '', npcs: [] },
         relationship: [],
         facts: [], nextFact: 1,
@@ -119,6 +120,7 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
         if (Array.isArray(out.scene.present)) state.scene.present = out.scene.present.map((x) => str(x, 60)).filter(Boolean).slice(0, 12);
         if (out.scene.physics != null) state.scene.physics = str(out.scene.physics, 400);
     }
+    applyHeader(state, out.header);
     assignColors(state, out.cast, { skip: [out.player], colors: out.palette });
     // a scene veto corrects one situation: it goes when the story leaves the place it was given in
     if (state.scene.location) state.vetoes = state.vetoes.filter((v) => v.scope !== 'scene' || !v.where || !leftPlace(v.where, state.scene.location));
@@ -254,6 +256,42 @@ export function applyOutput(prev, out, turn, { playerRules = true } = {}) {
 
 /** True when `now` names another place than `was`. Models reword the same place every turn ("hallway" -> "hallway, corridor mouth"),
  *  so the places are compared by their words: the story left when under half of the old place's words are still there. */
+/** Header data the model may send: {"weather":"...","items":[{"label":"","value":""}]}. A label already on file keeps its place
+ *  and takes the new value; a new label is added (six at most). Nothing sent, nothing changes. */
+export function applyHeader(state, h) {
+    if (!state.header || typeof state.header !== 'object') state.header = { weather: '', items: [] };
+    if (!Array.isArray(state.header.items)) state.header.items = [];
+    if (!h || typeof h !== 'object') return;
+    if (str(h.weather)) state.header.weather = str(h.weather, 60);
+    for (const it of list(h.items)) {
+        const label = str(it?.label, 30).replace(/[:|\]\[]/g, '').trim(), value = str(it?.value, 60).replace(/[|\]\[]/g, '').trim();
+        if (!label) continue;
+        const k = state.header.items.findIndex((x) => x.label.toLowerCase() === label.toLowerCase());
+        if (k >= 0) { if (value) state.header.items[k].value = value; }
+        else if (value && state.header.items.length < 6) state.header.items.push({ label, value });
+    }
+}
+
+/** The header bar of one reply, as text: time | date | place | weather | the card's own items. Empty parts are left out. */
+export function headerText(state) {
+    const parts = [];
+    const d = parseTime(state?.time);
+    if (d) {
+        let h = d.getUTCHours(); const ampm = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+        parts.push(`🕰️ ${h}:${String(d.getUTCMinutes()).padStart(2, '0')} ${ampm}`);
+        parts.push(`🗓️ ${DAYS[d.getUTCDay()]}, ${String(d.getUTCDate()).padStart(2, '0')} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`);
+    }
+    if (state?.scene?.location) parts.push('📍 ' + state.scene.location);
+    if (state?.header?.weather) parts.push(state.header.weather);
+    for (const it of state?.header?.items || []) if (it?.label && it?.value) parts.push(it.label + ': ' + it.value);
+    return parts.join(' | ');
+}
+
+/** A header line the storyteller wrote on its own at the top of a reply ("### [ ... | ... ]"). The bar replaces it. */
+export function stripWrittenHeader(text) {
+    return String(text ?? '').replace(/^\s*(?:#{1,6}[ \t]*)?\[[^\n\]]*\|[^\n\]]*\][ \t]*\n+/, '');
+}
+
 export function leftPlace(was, now) {
     const words = (t) => new Set(String(t || '').toLowerCase().split(/[^a-z0-9\u00c0-\u024f]+/).filter((w) => w.length > 2));
     const a = words(was); const b = words(now);
@@ -265,7 +303,7 @@ export function leftPlace(was, now) {
 // Dialogue colours. The code hands them out, so a character keeps one colour for the whole chat.
 // The player picks the lists in the settings; these are the defaults. No blue (the player's own), no grey (narration), no yellow (thoughts).
 /** The version of the extension, written into every turn's log. A test keeps it equal to manifest.json. */
-export const VERSION = '1.2.7';
+export const VERSION = '1.3.0';
 
 export const COLORS = {
     f: ['#9F7BFF', '#FFA3C4', '#E070E8', '#DCC6FF', '#F0469B'],
@@ -546,9 +584,10 @@ export function withReasoningForm(payload, system) {
     return String(system || '').includes('<reasoning_form>') ? String(payload).replace(REASONING_FREE, REASONING_FORM) : payload;
 }
 
-export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, anchor, mode, pathsLater = false, afterCall = false, afterDone = false }) {
+const cardNote = (t) => String(t ?? '').replace(/\{\{original\}\}/gi, '').trim().slice(0, 1500);
+export function buildUserPayload({ lorebook = '', card, state, isFirst, transcript, lastReplyIndex, userIndex, choices, rejected, anchor, mode, pathsLater = false, afterCall = false, afterDone = false, headerBar = false }) {
     const parts = [];
-    parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario].filter(Boolean).join('\n\n') + '\n</card>');
+    parts.push('<card>\n' + ['Character: ' + (card.charName || ''), card.description, card.personality && 'Personality: ' + card.personality, card.scenario && 'Scenario: ' + card.scenario, cardNote(card.postHistory) && "Card's own instructions to the narrator: " + cardNote(card.postHistory)].filter(Boolean).join('\n\n') + '\n</card>');
     parts.push('<persona>\nPlayer character: ' + (card.userName || '') + '\n' + (card.persona || '(no persona text)') + '\n</persona>');
     // order matters for the provider's prompt cache: what repeats from turn to turn comes first (card, persona, transcript),
     // what changes every turn comes after it (lorebook entries, state, the player's decisions, the task)
@@ -610,7 +649,8 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
         parts.push('<if_rejected>\n' + lines.join('\n') + '\n</if_rejected>');
     }
     if (mode === 'after') {
-        parts.push('TASK: AFTER THE REPLY. The newest reply in the transcript is already written; <state> was saved before it, and nothing happened after it. Return only {"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[...],"plot":{"next_paths":[...],"suggested":[...],"reason":""}}. '
+        parts.push('TASK: AFTER THE REPLY. The newest reply in the transcript is already written; <state> was saved before it, and nothing happened after it. Return only {"scene":{"location":"","present":[],"physics":""},"cast":[{"name":"","gender":"f|m"}],"changes":[...],"plot":{"next_paths":[...],"suggested":[...],"reason":""}' + (headerBar ? ',"header":{"weather":"","items":[{"label":"","value":""}]}' : '') + '}. '
+            + (headerBar ? 'header: the code draws the header of each reply from <state>; send only the weather or the items whose value that reply changed, as your instructions define them, and leave the rest out. ' : '')
             + 'scene: where everyone is and what they hold at the END of that reply. '
             + 'changes: only what that reply itself established and <state> does not hold yet (a fact, who learned what, a timeline line, a relationship, an NPC goal), with the same ops as always. No directive, veto or tried entry, and no time: those are not decided here. '
             + 'plot: this is the later call that makes the paths. Make them now, as the Paths step and the state rules of your instructions define them, each one starting from where that reply left the scene. '
@@ -618,7 +658,7 @@ export function buildUserPayload({ lorebook = '', card, state, isFirst, transcri
     } else if (mode === 'replan') {
         parts.push('TASK: PATHS. The newest reply in the transcript is already written and nothing happened after it. Return only {"plot":{"next_paths":[...],"suggested":[...],"reason":"..."}}: the paths for the next beat, each one starting from where that reply left the scene' + (state.plot?.paths?.length ? ', different from the ones in <state>' : '') + ', as the Paths step and the state rules of your instructions define them. Inside JSON strings never use the double quote character.');
     } else {
-        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + (!state?.time ? 'The story has no date yet: "time" must be {"set":"YYYY-MM-DDTHH:MM"} with the date and hour the chat shows, never advance_minutes. ' : '') + (pathsLater ? 'The paths are made in a separate call after the reply: leave plot.next_paths, plot.suggested and plot.reason out. ' : '')
+        parts.push((rejected ? `TASK: plan again the reply to player message [#${userIndex}]; the earlier attempt is in <rejected_reply>` + (lastReplyIndex >= 0 ? `; the last valid reply is [#${lastReplyIndex}]` : '') : `TASK: the newest player message is [#${userIndex}]` + (lastReplyIndex >= 0 ? `; the reply it answers is [#${lastReplyIndex}]` : '')) + '. Return the JSON object described in your instructions and nothing else. Inside JSON strings never use the double quote character: write quoted words with single quotes. ' + (!state?.time ? 'The story has no date yet: "time" must be {"set":"YYYY-MM-DDTHH:MM"} with the date and hour the chat shows, never advance_minutes. ' : '') + (headerBar ? 'The code draws the header of each reply from <state> (date, place, header.weather, header.items): add "header":{"weather":"","items":[{"label":"","value":""}]} with what is missing or changed, as your instructions define it; nothing to change -> leave it out. ' : '') + (pathsLater ? 'The paths are made in a separate call after the reply: leave plot.next_paths, plot.suggested and plot.reason out. ' : '')
             + (afterCall ? 'That later call also records what this reply establishes once it is written: changes carry nothing the reply is yet to make happen. ' + (afterDone ? 'What the last reply established is already in <state>, recorded after it was written: do not record it again. ' : 'The last reply was NOT recorded yet: record what it established now, as usual. ') : '') + REASONING_FREE);
     }
     return parts.join('\n\n');
@@ -657,6 +697,8 @@ export function buildBriefing(state, out) {
     const lines = [];
     if (state.time) lines.push('DATE AND TIME: ' + timeLabel(state));
     if (state.scene.location) lines.push('PLACE: ' + state.scene.location);
+    if (state.header?.weather) lines.push('WEATHER: ' + state.header.weather);
+    { const its = (state.header?.items || []).filter((x) => x?.label && x?.value); if (its.length) lines.push('STATUS (true right now in the scene): ' + its.map((x) => x.label + ': ' + x.value).join(' | ')); }
     if (state.scene.present.length) lines.push('PRESENT: ' + state.scene.present.join(', '));
     if (state.scene.physics) lines.push('POSITIONS: ' + state.scene.physics);
     lines.push('');

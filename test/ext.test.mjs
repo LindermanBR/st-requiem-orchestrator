@@ -298,5 +298,8 @@ assert.match(document.getElementById('rqo_status').textContent, /^Briefing ok \|
     assert.equal(calls.length, m + 1);
     assert.equal(snapOf(chat.length - 1).state.plot.paths.length, 0);
     assert.ok(!calls[m].messages[1].content.includes('That later call also records'));
+    // 1.3.0: the header of the reply is saved on the message by the code, and the task tells the model the header is drawn
+    assert.ok(typeof chat[chat.length - 1].extra.requiem_orch_header === 'string' && chat[chat.length - 1].extra.requiem_orch_header.includes('📍'), 'header text saved on the reply');
+    assert.ok(calls[m].messages[1].content.includes('The code draws the header of each reply'));
     console.log('second-call tests ok');
 }
